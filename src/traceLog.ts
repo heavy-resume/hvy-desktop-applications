@@ -5,14 +5,15 @@ import { invoke } from '@tauri-apps/api/core';
  * (append_trace_line) before it runs, as it happens, so the last lines say what the page was doing. The steps are the
  * debug log's timed work (a start line before it, an end line after) and its events, and heavy-file-format's console
  * output (its script runs, document hooks, history). Off unless `localStorage.hvyTrace` is "1" (set it in the page's
- * console and reload); the Tauri app's development build only (a release build never writes it).
+ * console and reload); the desktop app's development build only, Tauri's or Electron's (a release build never writes it).
  */
 let enabled = false;
 
 export function startTrace(): void {
   try {
-    // The Tauri app's page (as backend's isTauriRuntime tells it; not imported, as backend logs through the debug log).
-    enabled = import.meta.env.DEV && typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window && localStorage.getItem('hvyTrace') === '1';
+    // The desktop app's page, Tauri's or Electron's (as backend tells them apart; not imported, as backend logs through
+    // the debug log).
+    enabled = import.meta.env.DEV && typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || Boolean(window.hvyElectron)) && localStorage.getItem('hvyTrace') === '1';
   } catch {
     enabled = false;
   }
@@ -42,5 +43,6 @@ export function trace(label: string, details?: unknown): void {
   }
   const memory = (performance as { memory?: { usedJSHeapSize?: number } }).memory?.usedJSHeapSize;
   const line = `${new Date().toISOString()} ${label}${memory ? ` heapMB=${Math.round(memory / 1e6)}` : ''}${text ? ` ${text.slice(0, 400)}` : ''}`;
-  void invoke('append_trace_line', { line }).catch(() => undefined);
+  const written = window.hvyElectron ? window.hvyElectron.invoke('append_trace_line', { line }) : invoke('append_trace_line', { line });
+  void written.catch(() => undefined);
 }

@@ -1,4 +1,5 @@
 import { startScheduledJobs } from './scheduledJobs';
+import { sweepQueueSpool } from './queueSpoolStore';
 import { startTrace } from './traceLog';
 import { installAiChatClient } from './aiClient';
 import { completeWebMcpBrokerRequest, includedDocuments, isElectronRuntime, isTauriRuntime, loadAiSettings, loadAppSettings, loadArchivedWorkspaces, loadIncludedDocument, loadLaunchDocumentPaths, loadMcpClientInstallStatus, loadMcpServerStatus, loadMcpSettings, loadMcpStdioLaunchConfig, loadRecentState, onAppCloseRequest, onIntegrationBrowserEvent, onIntegrationInspectionResult, onMenuEvent, onOpenDocumentPath, onWebMcpBrokerRequest, openPluginBuilderWindow, readDocumentFile, readSystemClipboardText, setNativeWindowTheme, showMainWindow, startMcpServer, type DocumentFile } from './backend';
@@ -488,6 +489,8 @@ export async function boot(): Promise<void> {
     startBackupTimer();
     // Documents' scheduled jobs, while Galaxy is open (scheduledJobs.ts).
     startScheduledJobs();
+    // Collected queue results left over from a week or more ago (queueSpoolStore.ts).
+    void sweepQueueSpool();
     setupRecoveryLifecycle();
     if (!state.document) {
       await restoreStartupDocument();

@@ -1,6 +1,7 @@
 import { DEFAULT_SCHEDULED_JOBS_AT_ONCE, normalizeScheduledDocuments, normalizeScheduledJobsAtOnce, type ScheduledDocuments } from './webAutomation/scheduleSettings';
 import { documentFileChanges } from './documentFileChanges';
 import { invoke } from '@tauri-apps/api/core';
+import { canUseIndexedStore, indexedStore } from './indexedStore';
 import { deferEncryptedWorkspace, resolveEncryptedWorkspace } from './encryptedFolders';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -429,7 +430,13 @@ const RECOVERY_DRAFT_STORE = 'drafts';
 const RECOVERY_DRAFT_ID_PREFIX = 'idb-';
 const RECOVERY_DRAFT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
-let recoveryDraftDbPromise: Promise<IDBDatabase> | null = null;
+const recoveryDraftStoreRequest = indexedStore(RECOVERY_DRAFT_DB_NAME, RECOVERY_DRAFT_STORE, (db) => {
+  if (!db.objectStoreNames.contains(RECOVERY_DRAFT_STORE)) {
+    const store = db.createObjectStore(RECOVERY_DRAFT_STORE, { keyPath: 'id' });
+    store.createIndex('createdAt', 'createdAt');
+    store.createIndex('documentKey', ['documentPath', 'name']);
+  }
+});
 
 export type McpWriteAccess = 'searchOnly' | 'hvyCliEdits' | 'createImportSave';
 export type McpIntegrationAccess = 'off' | 'read' | 'actions';
@@ -1485,38 +1492,7 @@ export async function relocateDocumentRecoveryDrafts(request: RelocateDocumentRe
 }
 
 function canUseRecoveryDraftDb(): boolean {
-  return typeof indexedDB !== 'undefined' && typeof Blob !== 'undefined';
-}
-
-function openRecoveryDraftDb(): Promise<IDBDatabase> {
-  recoveryDraftDbPromise ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open(RECOVERY_DRAFT_DB_NAME, 1);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(RECOVERY_DRAFT_STORE)) {
-        const store = db.createObjectStore(RECOVERY_DRAFT_STORE, { keyPath: 'id' });
-        store.createIndex('createdAt', 'createdAt');
-        store.createIndex('documentKey', ['documentPath', 'name']);
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('Unable to open recovery draft store.'));
-  });
-  return recoveryDraftDbPromise;
-}
-
-async function recoveryDraftStoreRequest<T>(
-  mode: IDBTransactionMode,
-  callback: (store: IDBObjectStore) => IDBRequest<T>,
-): Promise<T> {
-  const db = await openRecoveryDraftDb();
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction(RECOVERY_DRAFT_STORE, mode);
-    const request = callback(transaction.objectStore(RECOVERY_DRAFT_STORE));
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('Recovery draft store request failed.'));
-    transaction.onerror = () => reject(transaction.error ?? new Error('Recovery draft store transaction failed.'));
-  });
+  return canUseIndexedStore();
 }
 
 async function listIndexedRecoveryDrafts(): Promise<DocumentBackup[]> {

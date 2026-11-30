@@ -1,4 +1,5 @@
 import { getActiveStateRuntime, getRefreshReaderBlock, getRenderApp, runWithStateRuntime } from '../../../heavy-file-format/src/state';
+import { indexedQueueSpool } from '../queueSpoolStore';
 import { runPluginDocumentHooks } from '../../../heavy-file-format/src/plugins/hooks';
 import type { VisualDocument } from '../../../heavy-file-format/src/types';
 import { openExternalUrl, saveAppSettings, type AppSettings } from '../backend';
@@ -100,6 +101,8 @@ function appRuntime(): WebAutomationRuntime {
   });
   recentEvents.length = 0;
   runtime.events.subscribe((event) => {
+    // In the trace too, with when each happened: how long each queue call and API request took (paths only, no queries).
+    trace(`automation:${event.source}`, event.message);
     recentEvents.push(event);
     if (recentEvents.length > RECENT_EVENT_LIMIT) recentEvents.splice(0, recentEvents.length - RECENT_EVENT_LIMIT);
   });
@@ -202,6 +205,8 @@ const openDocumentAutomationLookup = (rawDocument: object) => {
     onScriptRan: () => markChanged(document),
     openInBrowser: openExternalUrl,
     scheduled: () => scheduledDocuments()[automationKey(documentPaths.get(document)) as FileKey] ?? null,
+    // Collected queue results, kept on this computer until processed and saved: an encrypted document's with its key.
+    spool: indexedQueueSpool(() => automationKey(documentPaths.get(document)), () => document.encryption),
   });
   openedByDocument.set(document, opened);
   opened.automation.onBusyChange((busy) => {
@@ -258,6 +263,16 @@ export function hasBackgroundWork(document: object): boolean {
 export function saveWebAutomationQueues(document: object): void {
   openedByDocument.get(document)?.saveQueues();
   syncScheduledDocument(document as VisualDocument, documentPaths.get(document));
+}
+
+/** Holds the calls into a document's scripts until let go (a checkpoint writing it); nothing to hold without its automation. */
+export function holdDocumentScripts(document: object): () => void {
+  return openedByDocument.get(document)?.automation.holdScriptCalls() ?? (() => undefined);
+}
+
+/** Document saved (its file written): its queues' spool lets go of the results processed before the save. */
+export function webAutomationDocumentSaved(document: object): void {
+  openedByDocument.get(document)?.saved();
 }
 
 /**

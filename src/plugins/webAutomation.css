@@ -359,6 +359,14 @@
   padding: 0.4rem 0;
 }
 
+/* A web plugin block's checkbox, before its label with room between them: the app's dialog label styles don't reach into
+   a document's blocks. */
+.hvy-web-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 /* Jobs apart by a line, not each in a box of its own. */
 .hvy-web-schedule-job + .hvy-web-schedule-job {
   border-top: 1px solid var(--hvy-border, #c9c3b8);

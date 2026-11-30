@@ -568,10 +568,15 @@ function folderManifestAad(keyId: string, folderId: string): Uint8Array {
   return encoder.encode(`hvy-galaxy-encrypted-folder-v1:${keyId}:${folderId}`);
 }
 
-async function importFolderKey(fernetKey: string, usages: KeyUsage[]): Promise<CryptoKey> {
+/** AES-256-GCM from a folder's or document's key (Fernet key material: exactly 32 bytes). */
+export async function importAesGcmKey(fernetKey: string, usages: KeyUsage[]): Promise<CryptoKey> {
   const bytes = base64UrlDecode(fernetKey);
-  if (bytes.length !== 32) throw new Error('An encrypted folder key must be Fernet key material encoding exactly 32 bytes.');
+  if (bytes.length !== 32) throw new Error('An encryption key must be Fernet key material encoding exactly 32 bytes.');
   return crypto.subtle.importKey('raw', toArrayBuffer(bytes), 'AES-GCM', false, usages);
+}
+
+function importFolderKey(fernetKey: string, usages: KeyUsage[]): Promise<CryptoKey> {
+  return importAesGcmKey(fernetKey, usages);
 }
 
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {

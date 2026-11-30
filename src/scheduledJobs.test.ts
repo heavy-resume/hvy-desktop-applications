@@ -5,6 +5,7 @@ const mainMocks = vi.hoisted(() => ({
   rerender: vi.fn(),
   saveCurrentDocument: vi.fn(async () => undefined),
   closeCurrentDocument: vi.fn(async () => undefined),
+  checkpointDocument: vi.fn(async () => true),
   selectDocumentTab: vi.fn(),
 }));
 const automation = vi.hoisted(() => {
@@ -28,6 +29,9 @@ const schedule = vi.hoisted(() => ({
 }));
 
 vi.mock('./main', () => mainMocks);
+// The awake clock (awakeClock.ts): the time since the test began, less what a test spends asleep.
+const awake = vi.hoisted(() => ({ asleepMs: 0 }));
+vi.mock('./awakeClock', () => ({ startAwakeClock: () => undefined, awakeNow: () => Date.now() - awake.asleepMs }));
 vi.mock('./ui/screenCover', () => ({ behindScreenCover: (task: () => Promise<unknown>) => task() }));
 vi.mock('./backend', async (importOriginal) => ({ ...await importOriginal<typeof import('./backend')>(), saveAppSettings: vi.fn(async (settings: unknown) => settings), setKeepAwake: keepAwake }));
 vi.mock('./webAutomation/app', () => ({ documentAutomationFor: () => automation }));
@@ -52,6 +56,7 @@ describe('scheduled jobs', () => {
     scripting.runUserScript.mockClear();
     mainMocks.saveCurrentDocument.mockClear();
     mainMocks.closeCurrentDocument.mockClear();
+    mainMocks.checkpointDocument.mockClear();
     startScheduledJobs();
     keepAwake.mockClear();
   });
@@ -108,10 +113,10 @@ describe('scheduled jobs', () => {
       state.document = { documentId: file.documentId, versionId: file.workingVersionId, source: file, dirty: false, mounted: { document: {}, mount } } as never;
     });
 
-    // Its download waits for a queue slot: nothing happens in it for an hour, but its work isn't done.
+    // Its download waits for a queue slot: nothing happens in it for most of an hour, but its work isn't done.
     automation.busy = true;
     await runScheduledJobNow(file.documentId, 'fetch');
-    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    await vi.advanceTimersByTimeAsync(50 * 60_000);
     expect(mainMocks.saveCurrentDocument).not.toHaveBeenCalled();
     expect(state.scheduledJobRuns[file.documentId]).toEqual({ job: 'Fetch' });
 
@@ -120,6 +125,55 @@ describe('scheduled jobs', () => {
     expect(mainMocks.saveCurrentDocument).toHaveBeenCalled();
     expect(mainMocks.closeCurrentDocument).toHaveBeenCalledWith({ discard: true });
     expect(state.scheduledJobRuns).toEqual({});
+  });
+
+  it('marks a job whose work never ends after an hour awake, not counting the time the computer slept', async () => {
+    const file = runtimeDocumentForFile({ path: '/workspace/finra.hvy', name: 'finra.hvy', extension: '.hvy' });
+    state.appSettings = { ...state.appSettings, scheduledDocuments: { [file.documentId]: { name: 'finra.hvy', idleMinutes: 5, jobs: [], choices: {}, scheduledFrom: {}, lastResults: {} } } };
+    mainMocks.selectDocumentTab.mockReset();
+    mainMocks.selectDocumentTab.mockImplementation(async () => {
+      state.document = { documentId: file.documentId, versionId: file.workingVersionId, source: file, dirty: false, mounted: { document: {}, mount } } as never;
+    });
+    automation.busy = true;
+    await runScheduledJobNow(file.documentId, 'fetch');
+
+    // Four hours asleep, woken for a minute every 15 (as Friday evening): about 16 minutes awake.
+    for (let wake = 0; wake < 16; wake += 1) {
+      await vi.advanceTimersByTimeAsync(60_000);
+      vi.setSystemTime(Date.now() + 14 * 60_000);
+      awake.asleepMs += 14 * 60_000;
+    }
+    expect(state.scheduledJobRuns[file.documentId]).toEqual({ job: 'Fetch' });
+
+    await vi.advanceTimersByTimeAsync(45 * 60_000);
+    expect(state.scheduledJobRuns[file.documentId]).toEqual({ job: 'Fetch', problem: 'what it started didn’t finish' });
+    expect(mainMocks.saveCurrentDocument).not.toHaveBeenCalled();
+  });
+
+  it('writes the tab it opened to its file each minute awake while its work runs, not counting time asleep', async () => {
+    const file = runtimeDocumentForFile({ path: '/workspace/finra.hvy', name: 'finra.hvy', extension: '.hvy' });
+    state.appSettings = { ...state.appSettings, scheduledDocuments: { [file.documentId]: { name: 'finra.hvy', idleMinutes: 5, jobs: [], choices: {}, scheduledFrom: {}, lastResults: {} } } };
+    mainMocks.selectDocumentTab.mockReset();
+    mainMocks.selectDocumentTab.mockImplementation(async () => {
+      state.document = { documentId: file.documentId, versionId: file.workingVersionId, source: file, dirty: false, mounted: { document: {}, mount } } as never;
+    });
+    automation.busy = true;
+    await runScheduledJobNow(file.documentId, 'fetch');
+
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(mainMocks.checkpointDocument.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(mainMocks.checkpointDocument).toHaveBeenCalledWith(file.workingVersionId);
+
+    // Asleep for an hour: no checkpoints for time without the CPU.
+    const before = mainMocks.checkpointDocument.mock.calls.length;
+    vi.setSystemTime(Date.now() + 60 * 60_000);
+    awake.asleepMs += 60 * 60_000;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(mainMocks.checkpointDocument.mock.calls.length - before).toBeLessThanOrEqual(1);
+
+    automation.busy = false;
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(mainMocks.saveCurrentDocument).toHaveBeenCalled();
   });
 
   it('starts one of two jobs due at once, holding the lock while it decides and starts, and Run now waits for it', async () => {

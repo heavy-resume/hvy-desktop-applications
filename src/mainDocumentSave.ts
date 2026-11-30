@@ -1,4 +1,5 @@
 import { currentDocumentWorkspacePath, isWorkspaceTemplatePath } from './fileActions';
+import { holdDocumentScripts, webAutomationDocumentSaved } from './webAutomation/app';
 import { clearDocumentRecoveryDrafts, createDocumentBackup, discardDocumentBackup, listDocumentBackups, readDocumentFile, relocateDocumentRecoveryDrafts, requestAppClose, saveDocumentAsDialog, saveDocumentFile, savePdfAsDialog, type DocumentBackup, type DocumentFileMetadata } from './backend';
 import { logDebugEvent, measureDebug, measureDebugAsync } from './debugLog';
 import { attachMatchingSidecarEmbeddingIndex, deleteDocumentEmbeddingSidecar, deleteSidecarIfSavedDocumentContainsMatchingIndex } from './embeddingIndex';
@@ -7,7 +8,7 @@ import { state } from './state';
 import { availableRecoveryBackups, recoveryDraftIdentity, recoverySaveConflictKind, type SaveConflictKind } from './recoveryDocuments';
 import { documentNameFromFirstTextLine, pdfFileName, savedVersionDocumentName } from './mainUtilities';
 import { refreshOpenWorkspaceForFile } from './mainWorkspaceUtils';
-import { activateWorkspaceChatDocument, adoptSavedAsDocument, hasParkedMount, captureMountScrollRatio, documentSessions, deleteDocumentSession, getTabStackIndex, markDocumentTabOpened, mountCurrentDocument, mountRoot, openDocument, preserveCurrentDocumentSession, readDocumentColorPreference, refreshRecents, removeDocumentTabPath, renderAllAroundDocument, rerender, resetMountLifecycleState, restoreMountScrollRatio, runBusy, setPendingMountState, syncDocumentTabs, updateCurrentDocumentSession, updateDirtyChrome, workspaceFilterDocumentCache, writeHotReloadSessionSnapshot } from './main';
+import { activateWorkspaceChatDocument, adoptSavedAsDocument, hasParkedMount, parkedMountedDocument, captureMountScrollRatio, documentSessions, deleteDocumentSession, getTabStackIndex, markDocumentTabOpened, mountCurrentDocument, mountRoot, openDocument, preserveCurrentDocumentSession, readDocumentColorPreference, refreshRecents, removeDocumentTabPath, renderAllAroundDocument, rerender, resetMountLifecycleState, restoreMountScrollRatio, runBusy, setPendingMountState, syncDocumentTabs, updateCurrentDocumentSession, updateDirtyChrome, workspaceFilterDocumentCache, writeHotReloadSessionSnapshot } from './main';
 import { clearWebRecordResults } from './webRecordResults';
 import { currentWorkspaceChatDocumentPath, isWorkspaceChatDocumentPath, requestCloseWorkspaceChat } from './workspaceChat';
 import { listSavedDocumentVersions, materializeSavedDocumentVersion, recordSuccessfulDocumentSave } from './documentHistory';
@@ -80,6 +81,7 @@ export async function saveCurrentDocument(options: { conflictConfirmed?: boolean
     const bytes = await measureDebugAsync('perf', 'save:serializeMountedDocument', { path: openDocument.source.path }, () => serializeMountedDocumentAsync(mounted));
     const writeStartedAt = performance.now();
     const writeResult = await saveDocumentFile({ path: openDocument.source.path, bytes });
+    webAutomationDocumentSaved(document);
     const writeDurationMs = Math.round((performance.now() - writeStartedAt) * 10) / 10;
     logDebugEvent('perf', 'save:writeDocumentFile', { path: openDocument.source.path, byteCount: bytes.length, durationMs: writeDurationMs });
     if (writeResult?.debugTimings) {
@@ -140,6 +142,30 @@ export async function saveCurrentDocument(options: { conflictConfirmed?: boolean
     state.busy = false;
     updateDirtyChrome();
     renderAllAroundDocument();
+  }
+}
+
+/**
+ * A checkpoint of a tab whose document is still working (a scheduled job's, scheduledJobs.ts): written to its file as it
+ * is now, without switching to it, so what its work did so far survives Galaxy stopping. Its scripts are held meanwhile,
+ * so what's written is between their calls. Its queues' state goes with it, and their spool lets go of the results
+ * processed before it. The tab stays unsaved: its work goes on, and it is saved as usual once that ends. False when there
+ * was nothing new to write.
+ */
+export async function checkpointDocument(versionId: string): Promise<boolean> {
+  const active = state.document?.versionId === versionId ? state.document : null;
+  const mounted = active?.mounted ?? parkedMountedDocument(versionId);
+  const path = active?.source.path ?? documentSessions.get(versionId)?.source.path ?? '';
+  if (!mounted || !path || !isMountedDocumentDirty(mounted)) return false;
+  const document = getMountedDocument(mounted);
+  const release = holdDocumentScripts(document);
+  try {
+    const bytes = await serializeMountedDocumentAsync(mounted);
+    await saveDocumentFile({ path, bytes });
+    webAutomationDocumentSaved(document);
+    return true;
+  } finally {
+    release();
   }
 }
 

@@ -351,7 +351,7 @@ function select(name: string, options: Array<[string, string]>, current: string)
 
 function checkboxRow(text: string, checked: boolean, onChange: (checked: boolean) => void): HTMLLabelElement {
   const label = document.createElement('label');
-  label.className = 'checkbox-row';
+  label.className = 'checkbox-row hvy-web-checkbox';
   const input = document.createElement('input');
   input.type = 'checkbox';
   input.className = 'hvy-galaxy-input';
@@ -1855,7 +1855,7 @@ function limitFields(collection: CollectionDefinition, current: Limits, defaults
     stop.name = 'stopAtKnownPage';
     stop.checked = current.stopAtKnownPage === true;
     const stopLabel = document.createElement('label');
-    stopLabel.className = 'checkbox-row';
+    stopLabel.className = 'checkbox-row hvy-web-checkbox';
     const stopName = document.createElement('span');
     stopName.textContent = stopText;
     stopLabel.append(stop, stopName);
@@ -2188,8 +2188,9 @@ const queueView: HvyPluginFactory = (ctx) => reader(ctx, (root, lookup, sync) =>
   const waiting = count(['queued', 'waiting-retry']);
   const running = count(['running']);
   const failed = queue.entries.filter((entry) => entry.status === 'failed');
-  // An idle queue is an implementation detail: it shows only while it has work, is paused, or has failures.
-  root.hidden = !queue.paused && !queue.awaitingResume && waiting + running + failed.length === 0;
+  // An idle queue is an implementation detail to readers: it shows only while it has work, is paused, or has failures. In
+  // the editor it always shows (its heading and counts), so the block can be found to edit.
+  root.hidden = ctx.view !== 'editor' && !queue.paused && !queue.awaitingResume && waiting + running + failed.length === 0;
   if (root.hidden) return;
   root.append(heading(`Queue: ${queueId}`), status(`${waiting} waiting, ${running} running, ${count(['done'])} done, ${failed.length} failed.`));
   const resume = button('Resume', true);

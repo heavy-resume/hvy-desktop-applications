@@ -8,9 +8,9 @@ import { getActiveStateRuntime, runWithStateRuntime, type StateRuntime } from '.
 import type { VisualDocument } from '../../../heavy-file-format/src/types';
 import type { VisualBlock } from '../../../heavy-file-format/src/editor/types';
 import { createCliItemStore } from './cliItemStore';
-import { QUEUE_PLUGIN_ID, SCHEDULE_PLUGIN_ID, SIMILARITY_PLUGIN_ID, WEB_API_PLUGIN_ID, WEB_AUTOMATION_PLUGIN_VERSION, WEB_COLLECTION_PLUGIN_ID, WEB_PROFILE_CONTEXT_PLUGIN_ID } from './configs';
+import { readQueueBlockConfig, QUEUE_PLUGIN_ID, SCHEDULE_PLUGIN_ID, SIMILARITY_PLUGIN_ID, WEB_API_PLUGIN_ID, WEB_AUTOMATION_PLUGIN_VERSION, WEB_COLLECTION_PLUGIN_ID, WEB_PROFILE_CONTEXT_PLUGIN_ID } from './configs';
 import { readWebAutomationBlocks } from './documentBlocks';
-import { settingsText, storedSettings } from './blockSettings';
+import { blockSettings, settingsText, storedSettings } from './blockSettings';
 import { createWebAutomation, type WebAutomationRuntime } from './entryPoints';
 import { WebAutomationError } from './errors';
 import { contextProfileName, profileContextFor } from './profileContexts';
@@ -23,6 +23,10 @@ import { createSqlRecordConsumer, useDocumentDatabase, type OpenedDatabase } fro
 import { visitBlocks } from '../../../heavy-file-format/src/block-traversal';
 import { capabilityOrigin } from './webApi';
 import type { ScheduledDocument } from './scheduleSettings';
+import type { QueueSpool } from './queueSpool';
+
+/** Galaxy's database attached beside a document's while its script processes collected queue results (on_drained). */
+const STAGING_SCHEMA = 'galaxy';
 // Registers the blocks' checks with hvy lint.
 import './lint';
 import {
@@ -170,6 +174,8 @@ export function openDocumentAutomation(runtime: WebAutomationRuntime, options: {
   openInBrowser?(url: string): Promise<void>;
   /** What the user chose for this document's scheduled jobs (app settings), for its scripts' schedule status. */
   scheduled?(): ScheduledDocument | null;
+  /** Where its queues keep the results its scripts collect (on_drained): the app's, on this computer. */
+  spool?: QueueSpool;
 }) {
   const { document } = options;
   let stateRuntime = options.stateRuntime;
@@ -181,6 +187,7 @@ export function openDocumentAutomation(runtime: WebAutomationRuntime, options: {
   const automation = createWebAutomation(runtime, {
     unattended: () => unattended,
     scriptRan: () => options.onScriptRan?.(),
+    ...(options.spool ? { spool: options.spool } : {}),
     documentPath: options.documentPath,
     isPluginAuthorized,
     webApiOrigin: (capabilityId) => {
@@ -253,6 +260,34 @@ export function openDocumentAutomation(runtime: WebAutomationRuntime, options: {
     webApi: (capabilityId) => readWebAutomationBlocks(document).webApis.find(({ config }) => config.capabilityId === capabilityId)?.config.capability ?? null,
     collection: (capabilityId) => collectionBlock(capabilityId)?.collection ?? null,
     database: (use) => useDocumentDatabase(document, openDatabase, use),
+    // The live database the document's scripts use (doc.db), with Galaxy's own attached beside it for the handler's run.
+    stageQueueResults: async () => {
+      const { openDocumentDatabase } = await import('../../../heavy-file-format/src/plugins/db-table/document-database');
+      const database = await runWithStateRuntime(stateRuntime, () => openDocumentDatabase(document));
+      const attached = () => database.current().exec(`SELECT 1 FROM pragma_database_list WHERE name = '${STAGING_SCHEMA}'`).length > 0;
+      return {
+        load: (results) => runWithStateRuntime(stateRuntime, () => {
+          const db = database.current();
+          db.run(`ATTACH ':memory:' AS ${STAGING_SCHEMA}`);
+          db.run('BEGIN');
+          db.run(`CREATE TABLE ${STAGING_SCHEMA}.queue_results (queue_id TEXT NOT NULL, key TEXT NOT NULL, status TEXT NOT NULL, http_status INTEGER, error TEXT, context TEXT, result TEXT, PRIMARY KEY (queue_id, key))`);
+          for (const result of results) {
+            db.run(`INSERT OR REPLACE INTO ${STAGING_SCHEMA}.queue_results VALUES (?, ?, ?, ?, ?, ?, ?)`, [result.queueId, result.key, result.status, result.httpStatus, result.error, result.context, result.result]);
+          }
+        }),
+        commit: () => runWithStateRuntime(stateRuntime, () => {
+          const db = database.current();
+          db.run('COMMIT');
+          db.run(`DETACH ${STAGING_SCHEMA}`);
+          database.commit();
+          options.onDatabaseChange?.(stateRuntime);
+        }),
+        rollback: () => runWithStateRuntime(stateRuntime, () => {
+          if (database.isInTransaction()) database.current().run('ROLLBACK');
+          if (attached()) database.current().run(`DETACH ${STAGING_SCHEMA}`);
+        }),
+      };
+    },
     databaseChanged: () => options.onDatabaseChange?.(stateRuntime),
     openInBrowser: async (capabilityId, url, givenKey) => {
       const definition = collectionBlock(capabilityId)?.collection;
@@ -329,7 +364,21 @@ export function openDocumentAutomation(runtime: WebAutomationRuntime, options: {
       if (active.state.document === document) stateRuntime = active;
     },
   });
-  for (const { config } of blocks.queues) automation.openQueue(config.queueId, config.target, config.config, config.state);
+  for (const { block, config } of blocks.queues) {
+    // Its pacing and retries read from its block as they're used, so an edit (in its editor, raw, by AI, or undone)
+    // applies to the queue at once, not only once the document is opened again. Read again only when its text changed.
+    let readText = block.text;
+    let settings = config.config;
+    const current = () => {
+      if (block.text !== readText) {
+        readText = block.text;
+        const read = readQueueBlockConfig(blockSettings(block));
+        if (read.ok) settings = read.value.config;
+      }
+      return settings;
+    };
+    automation.openQueue(config.queueId, config.target, config.config, config.state, current);
+  }
   // A web API block that uses a service's published file has its capability once the file is fetched: fetched as the
   // document opens (again if it failed before), and the readers redraw when it arrives.
   visitBlocks(document.sections, (block) => {
@@ -373,6 +422,11 @@ export function openDocumentAutomation(runtime: WebAutomationRuntime, options: {
         const state = automation.savedQueueState(config.queueId);
         block.text = settingsText(state.entries.length || state.paused ? { ...settings, state } : settings);
       }
+    },
+
+    // Document saved (its file written): what its queues' spool kept for results processed before the save goes.
+    saved(): void {
+      automation.queuesSaved();
     },
 
     // UI: document closed or replaced in the document pane.

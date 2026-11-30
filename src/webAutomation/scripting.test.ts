@@ -28,6 +28,7 @@ async function setup() {
     sink: (id) => (id === boards.capabilityId ? flow.sink : null),
     database: async (use) => use(db),
     databaseChanged: () => undefined,
+    stageQueueResults: () => Promise.reject(new Error('Not staged in these tests.')),
     openInBrowser: async () => undefined,
     documentPath: () => '',
     schedule: () => null,

@@ -737,6 +737,7 @@ async function handleCommand(command, args) {
     case 'delete_encrypted_folder_child': return deleteEncryptedFolderChild(args.request);
     case 'reveal_document_file': return revealDocumentFile(args.path);
     case 'set_keep_awake': return setKeepAwake(args.on);
+    case 'append_trace_line': return appendTraceLine(args.line);
     case 'open_document_file': return openDocumentFile(args.path);
     case 'rename_document_file': return renameDocumentFile(args.path, args.name);
     case 'archive_document_file': return archiveDocumentFile(args.path);
@@ -2529,6 +2530,18 @@ function deleteEncryptedFolderChild(request) {
   manifest.updatedAt = new Date().toISOString();
   writeJson(manifestPath, manifest);
   return loadWorkspaceFromPath(workspacePath);
+}
+
+// Diagnostics: one line of the page's trace (src/traceLog.ts), appended to trace.log in the app's log folder as it comes,
+// as the Tauri app's append_trace_line does. The file starts over past 50 MB. Development only: a packaged app writes
+// nothing, as the trace holds pieces of documents' text.
+function appendTraceLine(line) {
+  if (app.isPackaged) return;
+  const directory = app.getPath('logs');
+  fs.mkdirSync(directory, { recursive: true });
+  const file = path.join(directory, 'trace.log');
+  if (fs.existsSync(file) && fs.statSync(file).size > 50 * 1024 * 1024) fs.rmSync(file);
+  fs.appendFileSync(file, `${line}\n`);
 }
 
 // Keeping the computer from idle sleep while a scheduled job is running (scheduledJobs.ts); the display may still sleep.
