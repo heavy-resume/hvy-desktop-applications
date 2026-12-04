@@ -20,9 +20,17 @@ describe('automation settings', () => {
     expect(normalizeAutomationSettings({
       authorizations: { '/doc.hvy': { ok: { profileId: 'p1', partHashes: { page: 'h', bad: 1 }, authorizedAt: 5 }, broken: { profileId: 'p1' } } },
       accounts: { wrongKey: { origin: 'https://a.test', profileId: 'p1' } },
+      // Each page on its own origin, found quiet or not.
+      apiPages: {
+        'https://a.test': { url: 'https://a.test/favicon.ico', quiet: true },
+        'https://b.test': { url: 'https://elsewhere.test/favicon.ico', quiet: true },
+        'https://c.test': { url: 'https://c.test/' },
+        'https://d.test': { url: 'not a url', quiet: false },
+      },
     })).toEqual({
       authorizations: { '/doc.hvy': { ok: { capabilityId: 'ok', profileId: 'p1', partHashes: { page: 'h' }, authorizedAt: 5 } } },
       accounts: {},
+      apiPages: { 'https://a.test': { url: 'https://a.test/favicon.ico', quiet: true } },
     });
   });
   it('keeps the collection limits whole and within their bounds, defaulting what is missing', () => {

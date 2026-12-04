@@ -38,6 +38,13 @@ function paragraph(text: string, className?: string): HTMLParagraphElement {
   return element;
 }
 
+/** A run's progress line: one line that cuts off at the block's edge (its CSS), with the whole of it on hover. */
+function progressLine(text: string, className: string): HTMLParagraphElement {
+  const line = paragraph(text, className);
+  line.title = text;
+  return line;
+}
+
 function heading(text: string): HTMLElement {
   const element = document.createElement('strong');
   element.textContent = text;
@@ -1666,15 +1673,18 @@ function openPageDialog(ctx: HvyPluginContext, collection: CollectionDefinition,
   address.focus();
 }
 
-/** A start page's part of a run, in a line: what it is doing while the run goes, and how it went afterwards. */
+/**
+ * A start page's part of a run, in a line: how far it has got while the run goes (counts only, not the page or item it is
+ * on, so the line keeps its size as the run goes), and how it went afterwards.
+ */
 function pageProgressText(progress: StartPageProgress, items: string, needsYou: boolean): string {
   const listed = `${progress.found} found, ${progress.known} already in the list`;
   // The start page the run is on when it waits for the user: the card below, and the toolbar, say why.
   if (needsYou && (progress.status === 'reading' || progress.status === 'collecting')) return 'Needs you: a page here doesn’t look as expected. Show it from below.';
   switch (progress.status) {
     case 'waiting': return 'Waiting for its turn…';
-    case 'reading': return progress.pages ? `Reading the list: page ${progress.pages}, ${listed}${progress.current ? ` · ${progress.current}` : ''}` : 'Opening the list…';
-    case 'collecting': return `Collecting ${progress.read + 1} of ${progress.toCollect}${progress.current ? `: ${progress.current}` : ''} (${listed})`;
+    case 'reading': return progress.pages ? `Reading the list: page ${progress.pages}, ${listed}` : 'Opening the list…';
+    case 'collecting': return `Collecting ${progress.read + 1} of ${progress.toCollect} (${listed})`;
     // What a finished run found, after when it was checked.
     case 'done': return `${progress.collected} new, ${progress.listed ? `${progress.listed} not read yet, ` : ''}${progress.leftUnread ? `${progress.leftUnread} left unread, ` : ''}${progress.known} already in the list, ${progress.problems} with problems (${progress.found} ${items} on ${progress.pages} ${progress.pages === 1 ? 'page' : 'pages'})`;
     case 'stopped': return `Last run stopped after ${progress.read} of ${progress.toCollect}.`;
@@ -2041,7 +2051,7 @@ function pagesSection(ctx: HvyPluginContext, collection: CollectionDefinition, r
     const status = latest?.problem
       ? paragraph(`Couldn’t read this page. ${latest.problem}`, 'hvy-web-error')
       : latest && latest.progress.status !== 'done'
-        ? paragraph(pageProgressText(latest.progress, items(collection), latest.needsYou), latest.needsYou ? 'hvy-web-page-progress hvy-web-page-needs-you' : latest.running ? 'hvy-web-page-progress' : 'hvy-web-page-hint')
+        ? progressLine(pageProgressText(latest.progress, items(collection), latest.needsYou), latest.needsYou ? 'hvy-web-page-progress hvy-web-page-needs-you' : latest.running ? 'hvy-web-page-progress' : 'hvy-web-page-hint')
         : paragraph(`${checkedText(page, now)}${latest ? ` · ${pageProgressText(latest.progress, items(collection), false)}` : ''}`, 'hvy-web-page-hint');
     const schedule = paragraph(page.disabled ? 'Disabled: fetching everything skips it' : scheduleText(collection, page, now), 'hvy-web-page-hint');
     const edit = button('Edit');

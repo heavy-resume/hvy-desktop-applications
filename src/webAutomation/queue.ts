@@ -240,6 +240,7 @@ export class DurableQueue {
     const before = this.state.entries.find((entry) => entry.key === key)?.status;
     const cancelled = this.update(key, (entry) => (['queued', 'waiting-retry', 'failed'].includes(entry.status) ? { ...entry, status: 'cancelled', delivered: false } : entry));
     if (cancelled && before !== 'cancelled' && cancelled.status === 'cancelled') {
+      this.deps.emit('queue', `${this.deps.id}: ${before === 'failed' ? 'dismissed' : 'cancelled'} ${key}`);
       void this.deliver(cancelled);
       this.collected?.();
     }

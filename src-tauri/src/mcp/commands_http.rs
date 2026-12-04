@@ -413,18 +413,6 @@ fn handle_mcp_json_rpc(app: &AppHandle, request: serde_json::Value, integration_
     }
 }
 
-fn handle_mcp_json_rpc_for_workspaces(workspaces: &[Workspace], request: serde_json::Value) -> serde_json::Value {
-    handle_mcp_json_rpc_for_workspaces_with_access(workspaces, request, &default_mcp_write_access())
-}
-
-fn handle_mcp_json_rpc_for_workspaces_with_access(
-    workspaces: &[Workspace],
-    request: serde_json::Value,
-    write_access: &str,
-) -> serde_json::Value {
-    handle_mcp_json_rpc_for_workspaces_with_policy(workspaces, request, write_access, "off", None)
-}
-
 fn handle_mcp_json_rpc_for_workspaces_with_policy(
     workspaces: &[Workspace],
     request: serde_json::Value,

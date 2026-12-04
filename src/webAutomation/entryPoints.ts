@@ -119,7 +119,7 @@ export function createWebAutomationRuntime(deps: WebAutomationRuntimeDeps) {
   // Offline, nothing goes to a site that isn't local; a site that couldn't be reached is tried again after a while.
   const network = new NetworkGate({ connectivity: deps.connectivity ?? ALWAYS_ONLINE, clock: deps.clock, emit });
   const scheduler = new WorkerScheduler({ ...deps.scheduler, host: deps.host, clock: deps.clock, random: deps.random, emit, network });
-  const transport = new ApiTransport({ scheduler, host: deps.host, clock: deps.clock, emit, network });
+  const transport = new ApiTransport({ scheduler, host: deps.host, clock: deps.clock, emit, network, settings: deps.settings });
   const sessions = new SessionService({ host: deps.host, transport, settings: deps.settings, clock: deps.clock, emit });
   // The text a served document contributes to an input is the reference Markdown export, as the Heavy Resume
   // extension sends.
@@ -299,6 +299,9 @@ export function createWebAutomation(runtime: WebAutomationRuntime, document: Web
     return profile.id;
   }
 
+  // Each queue that calls a web API, by its capability: allowing that service resumes the queue (resumeAfterAllowed).
+  const queueCapabilities = new Map<string, string>();
+
   /**
    * A queue that calls a web API, paused because its account was signed out, resumes once that account (the site, in
    * the profile this document uses there) is signed in again: the sign-in was the user's answer. Other pauses wait
@@ -307,6 +310,7 @@ export function createWebAutomation(runtime: WebAutomationRuntime, document: Web
   function resumeAfterSignIn(queueId: string, target: PluginCallTarget): void {
     const capabilityId = target.pluginId === WEB_API_PLUGIN_ID && typeof target.args.capabilityId === 'string' ? target.args.capabilityId : null;
     if (!capabilityId) return;
+    queueCapabilities.set(queueId, capabilityId);
     const watcherKey = `queue\0${queueId}`;
     sessionWatchers.get(watcherKey)?.();
     sessionWatchers.set(watcherKey, sessions.onChange((state) => {
@@ -317,6 +321,20 @@ export function createWebAutomation(runtime: WebAutomationRuntime, document: Web
       emit('queue', `${queueId}: signed in again, resuming`);
       item.resume();
     }));
+  }
+
+  /**
+   * The queues calling a service, paused because the document wasn't allowed to use it, resume once it is: allowing it
+   * was the user's answer, as signing in again is (resumeAfterSignIn). A queue the user paused waits for Resume.
+   */
+  function resumeAfterAllowed(capabilityId: string): void {
+    for (const [queueId, queueCapability] of queueCapabilities) {
+      const item = queues.get(queueId);
+      const paused = item?.getState();
+      if (!item || queueCapability !== capabilityId || !paused?.paused || paused.pauseReason !== 'not_authorized') continue;
+      emit('queue', `${queueId}: ${capabilityId} allowed, resuming`);
+      item.resume();
+    }
   }
 
   /**
@@ -402,6 +420,7 @@ export function createWebAutomation(runtime: WebAutomationRuntime, document: Web
         authorizations: recordAuthorization(settings.authorizations, deps.documentPath(), capability.capabilityId, webApi.authorizationParts(capability), profileId, deps.clock.now(), capability.name),
       }));
       for (const [key, handOver] of sessionHandovers) if (key.startsWith(`${capability.capabilityId}\0`)) handOver();
+      resumeAfterAllowed(capability.capabilityId);
     },
 
     // UI: app settings, "Web services for this file", unchecking a service and saving. The next use asks again.

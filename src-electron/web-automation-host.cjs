@@ -197,6 +197,10 @@ function createWebAutomationHost(deps) {
     }
   }
 
+  async function pageInfo(workerId) {
+    return pageCall(worker(workerId).window.webContents, 'pageInfo', null);
+  }
+
   async function request(workerId, hostRequest) {
     return pageCall(worker(workerId).window.webContents, 'request', hostRequest);
   }
@@ -296,6 +300,7 @@ function createWebAutomationHost(deps) {
       case 'inspect': return inspect(args.workerId, args.request);
       case 'run-command': return runCommand(args.workerId, args.payload);
       case 'request': return request(args.workerId, args.request);
+      case 'page-info': return pageInfo(args.workerId);
       case 'fetch-file': return fetchFile(args.url, args.maxBytes);
       case 'open-user-window': return openUserWindow(args.profileId, args.url, args.profileName);
       case 'hide-user-window': return hideUserWindow(args.profileId);

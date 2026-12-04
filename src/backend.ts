@@ -10,7 +10,7 @@ import type { WebCapabilityAuthorizations, WebCapabilityProfileBindings } from '
 import type { CapabilityAuthorizations } from './webAutomation/authorization';
 import type { FileKey } from './runtimeDocuments';
 import { appSettingsForStorage, appSettingsFromStorage } from './appSettingsFiles';
-import { DEFAULT_COLLECTION_WORKER_LIMITS, normalizeCollectionWorkerLimits, type CollectionWorkerLimits } from './webAutomation/settings';
+import { DEFAULT_COLLECTION_WORKER_LIMITS, normalizeCollectionWorkerLimits, type CollectionWorkerLimits, type WebApiPages } from './webAutomation/settings';
 import { normalizeIntegrationWebMcpApprovals, type IntegrationWebMcpApprovals } from './integrationWebMcp';
 import { normalizePluginProjectRecord, type CreatePluginProjectRequest, type PluginProjectBuildResult, type PluginProjectFile, type PluginProjectRecord, type WritePluginProjectBuildRequest, type WritePluginProjectFileRequest } from './pluginProjects';
 
@@ -571,6 +571,8 @@ interface AppSettingsFields<K extends string, Homepage> {
   integrationWebMcpApprovals: IntegrationWebMcpApprovals;
   /** Web API service approvals by file (galaxy.web-api, approved at sign-in). */
   webServiceApprovals: CapabilityAuthorizations<K>;
+  /** The page each site's web API calls are made from, by origin, as found (webAutomation/settings.ts). */
+  webApiPages: WebApiPages;
   /** How many pages web collection reads at once: on one site, and in all. */
   webCollectionLimits: CollectionWorkerLimits;
   /** Documents with scheduled jobs: which jobs the user turned on, and when each last started. */
@@ -927,6 +929,7 @@ export function defaultAppSettings(): AppSettings {
     webCapabilityAuthorizations: {},
     integrationWebMcpApprovals: {},
     webServiceApprovals: {},
+    webApiPages: {},
     webCollectionLimits: DEFAULT_COLLECTION_WORKER_LIMITS,
     scheduledDocuments: {},
     scheduledJobsAtOnce: DEFAULT_SCHEDULED_JOBS_AT_ONCE,

@@ -11,7 +11,7 @@ import { builtInPluginPolicy } from '../pluginManager';
 import { revokeAuthorization } from '../webAutomation/authorization';
 import { appSettingsFromStorage, homepageFromStorage } from '../appSettingsFiles';
 import { fileKeyForPath } from '../runtimeDocuments';
-import { DEFAULT_COLLECTION_WORKER_LIMITS, normalizeCapabilityAuthorizations, normalizeCollectionWorkerLimits } from '../webAutomation/settings';
+import { DEFAULT_COLLECTION_WORKER_LIMITS, normalizeCapabilityAuthorizations, normalizeCollectionWorkerLimits, normalizeWebApiPages } from '../webAutomation/settings';
 import { copyIcon, eyeIcon } from './render-shell';
 import { escapeAttr, escapeHtml } from './shared';
 
@@ -589,6 +589,7 @@ function parseStoredAppSettings(value: string): StoredAppSettings {
       webCapabilityAuthorizations: normalizeWebCapabilityAuthorizations(parsed.webCapabilityAuthorizations),
       integrationWebMcpApprovals: normalizeIntegrationWebMcpApprovals(parsed.integrationWebMcpApprovals),
       webServiceApprovals: normalizeCapabilityAuthorizations(parsed.webServiceApprovals),
+      webApiPages: normalizeWebApiPages(parsed.webApiPages),
       webCollectionLimits: normalizeCollectionWorkerLimits(parsed.webCollectionLimits),
       scheduledDocuments: normalizeScheduledDocuments(parsed.scheduledDocuments),
       scheduledJobsAtOnce: normalizeScheduledJobsAtOnce(parsed.scheduledJobsAtOnce),
@@ -608,6 +609,7 @@ function parseStoredAppSettings(value: string): StoredAppSettings {
       webCapabilityAuthorizations: {},
       integrationWebMcpApprovals: {},
       webServiceApprovals: {},
+      webApiPages: {},
       webCollectionLimits: DEFAULT_COLLECTION_WORKER_LIMITS,
       scheduledDocuments: {},
       scheduledJobsAtOnce: DEFAULT_SCHEDULED_JOBS_AT_ONCE,

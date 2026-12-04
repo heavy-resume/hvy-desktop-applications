@@ -201,6 +201,11 @@
 .hvy-web-page-progress {
   font-size: 0.85rem;
   font-weight: 600;
+  /* One line while a run goes, its counts in even-width digits: the line never wraps or reflows the document below it. */
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
 
 .hvy-web-page-include {

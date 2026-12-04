@@ -4,9 +4,9 @@ import { documentInputLinks, documentTextInputs, endpointTimeoutMs, onlyInput, r
 import { readServedDocument, type ServedDocumentDefinition } from './servedDocuments';
 import type { ScriptingSessionState } from '../../../heavy-file-format/src/plugins/scripting/scripting-session';
 import type { VisualDocument } from '../../../heavy-file-format/src/types';
-import { WebAutomationError, type ResponseAction } from './errors';
+import { isUnreachable, WebAutomationError, type ResponseAction } from './errors';
 import type { AutomationEmit } from './events';
-import type { BrowserHost, HostResponse } from './host';
+import type { BrowserHost, HostResponse, PageLocation } from './host';
 import type { NetworkGate } from './network';
 import type { WorkerScheduler } from './scheduler';
 import type { SessionService } from './session';
@@ -31,7 +31,10 @@ export interface WebApiCapability {
   capabilityId: string;
   name: string;
   pageUrl: string;
-  /** Page the API worker parks on; defaults to pageUrl. */
+  /**
+   * Page the API worker parks on. Unset, Galaxy finds a page of the site with no scripts of its own (ApiTransport.arrive),
+   * or else uses pageUrl. Set it for a site whose calls need something only its own pages give (a token read from one).
+   */
   apiPageUrl?: string;
   session?: SessionDefinition;
   endpoints: ApiEndpointDefinition[];
@@ -167,31 +170,80 @@ export function signedOutStatuses(capability: WebApiCapability): number[] {
   return capability.session.probe.signedOutStatuses ?? DEFAULT_SIGNED_OUT_STATUSES;
 }
 
+/**
+ * The pages tried first for a site's API calls, on its origin: ones nearly every site serves without scripts of its own,
+ * so nothing on them navigates the page away mid-call (an app reloading itself, or sending the page to sign in).
+ */
+const QUIET_PAGE_PATHS = ['/favicon.ico', '/robots.txt'];
+/** A page with no scripts of its own: a text file, or an image. A missing file's 404 page, or an app answering every path, is HTML. */
+const QUIET_CONTENT_TYPE = /^(text\/plain|image\/)/i;
+
 /** Runs one endpoint request in the profile's API worker. Does not check authorization. */
 export class ApiTransport {
   /** Each API worker's way to its page: calls sharing the worker wait for the one load there, rather than each loading it. */
   private readonly arrivals = new Map<string, { origin: string; arrived: Promise<unknown>; url?: string }>();
 
-  constructor(private readonly deps: { scheduler: WorkerScheduler; host: BrowserHost; clock: Clock; emit: AutomationEmit; network: NetworkGate }) {}
+  constructor(private readonly deps: { scheduler: WorkerScheduler; host: BrowserHost; clock: Clock; emit: AutomationEmit; network: NetworkGate; settings: AutomationSettingsStore }) {}
 
   call(capability: WebApiCapability, profileId: string, endpoint: ApiEndpointDefinition, input: Record<string, unknown>, options: CallOptions = {}): Promise<HostResponse> {
     // An endpoint on one of the block's call origins is called from that origin's root page, as the rest from the API page.
     const pageUrl = endpoint.origin ? `${endpoint.origin}/` : capability.apiPageUrl ?? capability.pageUrl;
+    // The page named for the calls is used as it is; otherwise a quiet page of the site is found first.
+    const findsPage = Boolean(endpoint.origin) || !capability.apiPageUrl;
     const request = resolveEndpointRequest(pageUrl, endpoint, input, options);
     const origin = new URL(pageUrl).origin;
     // The call itself, so the same call made twice is told from two calls of one endpoint.
     const identity = `${capability.name}: ${endpoint.name}\0${request.method} ${request.url}\0${typeof request.body === 'string' ? request.body : JSON.stringify(request.body ?? null)}`;
     // Waits at the gate before it takes a worker; a load or request that never reached the site is made again.
-    return this.deps.network.reach(pageUrl, () => this.send(capability, profileId, endpoint, pageUrl, request, origin, identity, options), { wait: options.wait ?? !options.interactive });
+    return this.deps.network.reach(pageUrl, () => this.send(capability, profileId, endpoint, pageUrl, findsPage, request, origin, identity, options), { wait: options.wait ?? !options.interactive });
   }
 
-  private send(capability: WebApiCapability, profileId: string, endpoint: ApiEndpointDefinition, pageUrl: string, request: ReturnType<typeof resolveEndpointRequest>, origin: string, identity: string, options: CallOptions): Promise<HostResponse> {
+  /**
+   * Loads the page the site's calls are made from: the one it was last found to be (WebApiPages), or else the first quiet
+   * page of QUIET_PAGE_PATHS it serves, each checked as it loads (still on the site, and no HTML); a remembered one that
+   * no longer is quiet is forgotten, and the others tried. With none, `pageUrl`, whose own icon, if it names one on the
+   * site, is tried first next time.
+   */
+  private async arrive(workerId: string, origin: string, pageUrl: string, findsPage: boolean): Promise<PageLocation> {
+    if (!findsPage) return this.deps.host.navigate(workerId, pageUrl);
+    const remembered = this.deps.settings.get().apiPages[origin];
+    if (remembered && !remembered.quiet) return this.deps.host.navigate(workerId, remembered.url);
+    const tried = [...new Set([...(remembered ? [remembered.url] : []), ...QUIET_PAGE_PATHS.map((path) => `${origin}${path}`)])];
+    for (const url of tried) {
+      try {
+        const location = await this.deps.host.navigate(workerId, url);
+        const page = await this.deps.host.pageInfo(workerId);
+        if (new URL(page.url).origin === origin && QUIET_CONTENT_TYPE.test(page.contentType)) {
+          this.remember(origin, { url, quiet: true });
+          return location;
+        }
+      } catch (error) {
+        // A site that can't be reached has no other page to try (the gate tries it again later); a file that fails to
+        // load, as an empty 404 does in some browsers, is passed over.
+        if (isUnreachable(error)) throw error;
+      }
+    }
+    const location = await this.deps.host.navigate(workerId, pageUrl);
+    const { icon } = await this.deps.host.pageInfo(workerId);
+    const untried = icon && new URL(icon).origin === origin && !tried.includes(icon) ? icon : null;
+    this.remember(origin, untried ? { url: untried, quiet: true } : { url: pageUrl, quiet: false });
+    return location;
+  }
+
+  private remember(origin: string, page: { url: string; quiet: boolean }): void {
+    const known = this.deps.settings.get().apiPages[origin];
+    if (known?.url === page.url && known.quiet === page.quiet) return;
+    this.deps.emit('api', `${origin} calls from ${page.url}`);
+    this.deps.settings.update((settings) => ({ ...settings, apiPages: { ...settings.apiPages, [origin]: page } }));
+  }
+
+  private send(capability: WebApiCapability, profileId: string, endpoint: ApiEndpointDefinition, pageUrl: string, findsPage: boolean, request: ReturnType<typeof resolveEndpointRequest>, origin: string, identity: string, options: CallOptions): Promise<HostResponse> {
     return this.deps.scheduler.run({ profileId, kind: 'api', origin, label: `${capability.name}: ${endpoint.name}`, identity, interactive: options.interactive }, async (lease) => {
       // Loaded again when the worker is elsewhere: on another site's page, or sent off this one (to sign in).
       let arrival = this.arrivals.get(lease.workerId);
       if (!arrival || arrival.origin !== origin || (arrival.url !== undefined && new URL(arrival.url).origin !== origin)) {
         const next: { origin: string; arrived: Promise<unknown>; url?: string } = { origin, arrived: Promise.resolve() };
-        next.arrived = this.deps.host.navigate(lease.workerId, pageUrl).then((location) => {
+        next.arrived = this.arrive(lease.workerId, origin, pageUrl, findsPage).then((location) => {
           next.url = location.url;
         }, (error: unknown) => {
           // A load that failed is tried again by the next call.

@@ -3,7 +3,7 @@ import { updateScheduledDocuments } from './webAutomation/scheduleStore';
 import { reloadExternalFileChange, dismissExternalFileChange } from './mainDocumentFileMonitor';
 import { setPluginAcceptances } from './pluginManager';
 import { refreshBackgroundActivity } from './backgroundActivity';
-import { pauseAllBackgroundQueues, pauseBackgroundQueue, resumeBackgroundQueue, stopAllBackgroundWork, stopBackgroundQueue, stopBackgroundRun } from './webAutomation/app';
+import { dismissBackgroundFailure, pauseAllBackgroundQueues, pauseBackgroundQueue, releaseArchivedWebAutomation, resumeBackgroundQueue, stopAllBackgroundWork, stopBackgroundQueue, stopBackgroundRun } from './webAutomation/app';
 import { archiveDocumentFile, chooseWorkspaceFolder, deleteDocumentFile, deleteEncryptedFolderDocument, listDocumentKeyMetadata, openDocumentFile, openFileDialog, pasteSystemFilesToWorkspace, readDocumentFile, renameDocumentFile, restoreDocumentBackup, restoreDocumentFile, revealDocumentFile, saveDocumentAsDialog, saveAppSettings, saveDocumentToWorkspace, saveDocumentTemplate, updateEncryptedFolderManifest, updateWorkspaceFileAiAccess, updateWorkspaceTemplateVisibility, writeSystemFileClipboard, type TemplateExtension } from './backend';
 import { measureDebugAsync } from './debugLog';
 import { currentDocumentWorkspacePath, isWorkspaceTemplatePath } from './fileActions';
@@ -175,8 +175,20 @@ export function createDocumentHandlers(newDocumentInWorkspace: UiHandlers['newDo
   stopBackgroundRun: (path, runId) => stopBackgroundRun(path, runId),
   pauseBackgroundQueue: (path, queueId) => pauseBackgroundQueue(path, queueId),
   resumeBackgroundQueue: (path, queueId) => resumeBackgroundQueue(path, queueId),
+  // Its document's tab, then the block where the queue is set up (signed in, allowed, a profile chosen), with Background
+  // activity closed so it shows.
+  goToBackgroundQueue: async (path, target) => {
+    state.backgroundActivityOpen = false;
+    const tab = state.documentTabs.find((candidate) => candidate.sourcePath === path);
+    if (tab && state.document?.source.path !== path) await selectDocumentTab(tab.versionId);
+    else rerender({ preserveMountedDocument: true });
+    if (state.document?.source.path !== path) return;
+    // Queued by the embed until it has loaded.
+    state.document.mounted?.mount.navigateToTarget(target);
+  },
   pauseAllBackgroundQueues: () => pauseAllBackgroundQueues(),
   stopBackgroundQueue: (path, queueId) => stopBackgroundQueue(path, queueId),
+  dismissBackgroundFailure: (path, queueId, key) => dismissBackgroundFailure(path, queueId, key),
   stopAllBackgroundWork: () => stopAllBackgroundWork(),
   // Saves every checked approval at once, then reopens the document once so its scripts run with the plugins.
   allowPlugins: (acceptanceKeys) => {
@@ -429,6 +441,8 @@ export function createDocumentHandlers(newDocumentInWorkspace: UiHandlers['newDo
     state.archiveFileName = null;
     state.archiveFileUnsaved = false;
     void runBusy('Archiving file...', async () => {
+      // Its automation let go first, by the path it has now: its queues and runs leave Background activity.
+      releaseArchivedWebAutomation(path);
       const workspace = await archiveDocumentFile(path);
       if (state.document?.source.path === path) await closeCurrentDocument({ discard: true });
       for (const session of [...documentSessions.values()]) {

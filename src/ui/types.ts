@@ -228,8 +228,11 @@ export interface UiHandlers {
   stopBackgroundRun(path: string, runId: string): void;
   pauseBackgroundQueue(path: string, queueId: string): void;
   resumeBackgroundQueue(path: string, queueId: string): void;
+  /** A queue paused for the user's setup: its document, where it is set up (BackgroundQueueSummary.goTo). */
+  goToBackgroundQueue(path: string, target: string): void;
   pauseAllBackgroundQueues(): void;
   stopBackgroundQueue(path: string, queueId: string): void;
+  dismissBackgroundFailure(path: string, queueId: string, key: string): void;
   stopAllBackgroundWork(): void;
   cancelDocumentEncryption(): void;
   closeAbout(): void;

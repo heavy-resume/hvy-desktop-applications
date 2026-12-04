@@ -25,6 +25,8 @@ export interface BrowserHost {
   runCommand(workerId: string, request: CommandRequest): Promise<CommandResult>;
   /** Same-origin, credentialed request made from inside the page the worker is on. */
   request(workerId: string, request: HostRequest): Promise<HostResponse>;
+  /** What the worker's page is: where, its type, and the icon it names. */
+  pageInfo(workerId: string): Promise<PageInfo>;
 
   /**
    * Reads a file (a served document) from the host process into memory,
@@ -41,6 +43,14 @@ export interface BrowserHost {
 
 export interface PageLocation {
   url: string;
+}
+
+export interface PageInfo {
+  url: string;
+  /** The document's type: text/html for a page, or a text file's or an image's own (text/plain, image/x-icon). */
+  contentType: string;
+  /** The icon the page names (link rel="icon"), as an address; null when it names none. */
+  icon: string | null;
 }
 
 export interface InspectionRequest {

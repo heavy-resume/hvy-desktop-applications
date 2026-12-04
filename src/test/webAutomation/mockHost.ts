@@ -7,6 +7,7 @@ import type {
   HostResponse,
   InspectionRequest,
   NavigationEvent,
+  PageInfo,
   PageInspection,
   PageLocation,
   PatternMatch,
@@ -44,6 +45,10 @@ export interface MockPage {
    * their value. Opening the page again, or going Back to it, forgets it, unless the site `remembers` it.
    */
   prepare?: { commandId: string; value: string; remembers?: boolean };
+  /** The document's type, as the page script reads it: text/html unless said (a text file's, or an image's). */
+  contentType?: string;
+  /** The icon the page names (link rel="icon"), as a path or URL. */
+  icon?: string;
 }
 
 export interface MockRouteRequest {
@@ -243,6 +248,14 @@ export class MockHost implements BrowserHost {
     this.log(`${workerId} click ${request.commandId}${request.pageNumber ? ` for page ${request.pageNumber}` : ''}`);
     await this.navigate(workerId, new URL(next, url).href);
     return { status: 'executed' };
+  }
+
+  async pageInfo(workerId: string): Promise<PageInfo> {
+    const worker = this.worker(workerId);
+    const url = worker.history[worker.index];
+    const page = this.page(url);
+    // A path the site has no page for answers with its 404 page: HTML.
+    return { url, contentType: page?.contentType ?? 'text/html', icon: page?.icon ? new URL(page.icon, url).href : null };
   }
 
   async request(workerId: string, request: HostRequest): Promise<HostResponse> {

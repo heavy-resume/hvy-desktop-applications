@@ -3723,6 +3723,8 @@ function defaultAppSettings() {
     webCapabilityAuthorizations: {},
     integrationWebMcpApprovals: {},
     webServiceApprovals: {},
+    // Validated by the renderer's normalizeWebApiPages.
+    webApiPages: {},
     // Validated by the renderer's normalizeCollectionWorkerLimits.
     webCollectionLimits: { perSite: 2, total: 4, apiCalls: 4, queueJobs: 2 },
     // Validated by the renderer's normalizeScheduledDocuments.
@@ -3751,6 +3753,10 @@ function normalizeAppSettings(settings) {
     // Validated by the renderer's normalizeCapabilityAuthorizations; kept as stored here, like Tauri does.
     webServiceApprovals: settings?.webServiceApprovals && typeof settings.webServiceApprovals === 'object' && !Array.isArray(settings.webServiceApprovals)
       ? settings.webServiceApprovals
+      : {},
+    // Validated by the renderer's normalizeWebApiPages; kept as stored here, like Tauri does.
+    webApiPages: settings?.webApiPages && typeof settings.webApiPages === 'object' && !Array.isArray(settings.webApiPages)
+      ? settings.webApiPages
       : {},
   };
 }

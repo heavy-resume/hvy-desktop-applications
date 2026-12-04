@@ -238,12 +238,16 @@ export function openDocumentHost(document: VisualDocument, options: { stateRunti
       return runFormScript(blockId, spec.submitScript, 'submit', true);
     },
 
-    /** The user changes one field, such as ticking a checkbox: the field's change script runs, as the form plugin runs it. */
+    /**
+     * The user changes one field, such as ticking a checkbox or typing: the field's input script (as typed), then its
+     * change script, run, as the form plugin runs them.
+     */
     async changeField(blockId: FormRef, label: string, value: FormFieldValue): Promise<ScriptingRunResult | null> {
       const { spec, live } = liveForm(blockId);
       live.values[label] = value;
-      const script = spec.fields.find((field) => field.label === label)?.triggers.change;
-      return script ? runFormScript(blockId, script, `change:${label}`, true) : null;
+      const triggers = spec.fields.find((field) => field.label === label)?.triggers;
+      const input = triggers?.input ? await runFormScript(blockId, triggers.input, `input:${label}`, true) : null;
+      return triggers?.change ? runFormScript(blockId, triggers.change, `change:${label}`, true) : input;
     },
 
     /** What the form shows: field values, options, errors, and whether its submit is disabled (and why). */
