@@ -54,6 +54,7 @@ registerHvyCliPluginCommands({
   componentHints: [
     'This plugin is a paced, retrying queue in front of another plugin method (its target), as indented JSON in plugin.txt (its pluginConfig in plugin.json stays empty).',
     'Scripts add work with doc.plugins.call("galaxy.queue", "enqueue", {"queueId": ..., "key": ..., "input": {...}}) and receive results through "on_result" (with "batch": true, a list of the results that arrive together, such as those a stop cancels); "on_start" tells them as each call starts; "stop" cancels everything waiting.',
+    'For many results processed together, register "on_drained" instead of "on_result": doc.plugins.call("galaxy.queue", "on_drained", {"queueIds": [...], "handler": fn}). Calls then run without waiting on any script, each result kept on this computer, and once every listed queue is drained the handler runs once with their counts ({"count", "byQueue"}) and every result in the table galaxy.queue_results (queue_id, key, status, http_status, error, context and result as JSON text), to process in SQL with json_each and json_extract. The handler already runs in one transaction: it must not BEGIN or COMMIT. A queue takes on_result or on_drained, not both.',
     'Its "state" is the queue as of the last save; it is written by the app, not by hand.',
   ],
   addCommands: [{ command: 'hvy insert INDEX plugin SECTION_PATH [ID|--id ID] galaxy.queue', description: 'Create a queue block. Edit plugin.txt (indented JSON) for its target, pacing, and retries.' }],

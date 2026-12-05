@@ -25,6 +25,8 @@ export interface QueueEntry {
   updatedAt: number;
   /** Unreachable: the site's origin it waits on (the network back, or the site again), and isn't tried until then. */
   waitingFor?: string | null;
+  /** Done while its script collects results (`collect`): its result is in the spool, not here. */
+  spooled?: boolean;
 }
 
 export interface QueueConfig {
@@ -119,7 +121,13 @@ export class DurableQueue {
   private handing = 0;
   /** Told when a result's script is done with it (`onHandedOver`): whether the queue has work may have changed. */
   private handedOver: (() => void) | null = null;
+  /**
+   * Collecting (`collect`): each result is kept, in the spool when it is done, for its script to take with the others
+   * (`unhandled`, `handled`), and `collected` is told as each entry finishes.
+   */
+  private collected: (() => void) | null = null;
   private target: QueueTarget;
+  private spool: (idempotencyKey: string, result: unknown) => Promise<void>;
 
   constructor(private readonly deps: {
     id: string;
@@ -133,8 +141,20 @@ export class DurableQueue {
     slots: Semaphore;
     /** When a site that couldn't be reached may be tried again (network.ts). */
     network: { ready(url: string): Promise<void> };
+    /** Keeps a collected result, as JSON, by its entry's idempotency key (queueSpool.ts). */
+    spool: (idempotencyKey: string, result: unknown) => Promise<void>;
+    /** Its settings as its block has them now, read as they're used, so an edit applies at once; `config` without it. */
+    settings?: () => QueueConfig;
   }) {
     this.target = deps.target;
+    this.spool = deps.spool;
+    this.settings = deps.settings ?? null;
+  }
+
+  private settings: (() => QueueConfig) | null;
+
+  private config(): QueueConfig {
+    return this.settings?.() ?? this.deps.config;
   }
 
   getState(): QueueState {
@@ -212,13 +232,18 @@ export class DurableQueue {
     this.state.awaitingResume = false;
     this.deps.emit('queue', `${this.deps.id}: stopped, ${waiting.size} cancelled`);
     for (const entry of this.state.entries.filter((candidate) => waiting.has(candidate.key))) void this.deliver(entry);
+    this.collected?.();
   }
 
   /** Cancels an entry waiting its turn, or dismisses a failed one. */
   cancel(key: string): void {
     const before = this.state.entries.find((entry) => entry.key === key)?.status;
     const cancelled = this.update(key, (entry) => (['queued', 'waiting-retry', 'failed'].includes(entry.status) ? { ...entry, status: 'cancelled', delivered: false } : entry));
-    if (cancelled && before !== 'cancelled' && cancelled.status === 'cancelled') void this.deliver(cancelled);
+    if (cancelled && before !== 'cancelled' && cancelled.status === 'cancelled') {
+      this.deps.emit('queue', `${this.deps.id}: ${before === 'failed' ? 'dismissed' : 'cancelled'} ${key}`);
+      void this.deliver(cancelled);
+      this.collected?.();
+    }
   }
 
   /**
@@ -264,10 +289,33 @@ export class DurableQueue {
   }
 
   onResult(handler: QueueResultHandler): void {
+    this.collected = null;
     this.handler = handler;
     for (const entry of this.state.entries.filter((candidate) => !candidate.delivered && FINISHED.includes(candidate.status))) {
       void this.deliver(entry);
     }
+  }
+
+  /**
+   * Its script takes its results together with other queues' (`on_drained`): each is kept, a done one's in the spool,
+   * not handed over, and `collected` is told as each entry finishes. Calls then run without waiting on any script.
+   */
+  collect(collected: () => void): void {
+    this.handler = null;
+    this.collected = collected;
+    collected();
+  }
+
+  /** Finished results its script hasn't taken yet. */
+  unhandled(): QueueEntry[] {
+    return structuredClone(this.state.entries.filter((entry) => !entry.delivered && FINISHED.includes(entry.status)));
+  }
+
+  /** Its script took these results (by idempotency key): they're done with. */
+  handled(idempotencyKeys: string[]): void {
+    const taken = new Set(idempotencyKeys);
+    this.state.entries = this.state.entries.map((entry) => (taken.has(entry.idempotencyKey) && FINISHED.includes(entry.status) ? { ...entry, delivered: true, updatedAt: this.deps.clock.now() } : entry));
+    this.handedOver?.();
   }
 
   /**
@@ -280,7 +328,9 @@ export class DurableQueue {
 
   /** A result its script hasn't had yet, with a handler there to give it to: the document still has it to deal with. */
   private holdsResults(): boolean {
-    return this.handler !== null && this.state.entries.some((entry) => !entry.delivered && FINISHED.includes(entry.status));
+    // A paused queue's collected results wait for the user, as its entries do: drained, they'd have been processed.
+    if (this.collected !== null && this.state.paused) return false;
+    return (this.handler !== null || this.collected !== null) && this.state.entries.some((entry) => !entry.delivered && FINISHED.includes(entry.status));
   }
 
   /** True when no entry is queued, running, or waiting to retry, or the queue is paused. */
@@ -292,7 +342,7 @@ export class DurableQueue {
   private pump(): void {
     this.wake?.abort();
     // The loops missing, counted first: one that finds nothing ends at once, and is not started again here.
-    for (let missing = this.deps.config.concurrency - this.loops; missing > 0; missing -= 1) {
+    for (let missing = this.config().concurrency - this.loops; missing > 0; missing -= 1) {
       this.loops += 1;
       void this.loop();
     }
@@ -308,12 +358,15 @@ export class DurableQueue {
     this.handler = null;
     this.startHandler = null;
     this.handedOver = null;
+    this.collected = null;
     this.wake?.abort();
   }
 
-  /** The document reopened: calls go to its target again, after the user resumes. */
-  attach(target: QueueTarget): void {
+  /** The document reopened: calls go to its target again, after the user resumes, and collected results to its spool. */
+  attach(target: QueueTarget, spool: (idempotencyKey: string, result: unknown) => Promise<void>, settings: (() => QueueConfig) | null = null): void {
     this.target = target;
+    this.spool = spool;
+    this.settings = settings;
     this.detached = false;
     if (this.state.entries.some((entry) => entry.status === 'queued' || entry.status === 'waiting-retry')) this.state.awaitingResume = true;
   }
@@ -344,7 +397,7 @@ export class DurableQueue {
           continue;
         }
         if (this.lastStartedAt !== null) {
-          const wait = this.lastStartedAt + this.deps.config.minIntervalMs + randomBetween(this.deps.random, 0, this.deps.config.jitterMs) - this.deps.clock.now();
+          const wait = this.lastStartedAt + this.config().minIntervalMs + randomBetween(this.deps.random, 0, this.config().jitterMs) - this.deps.clock.now();
           if (wait > 0) await this.deps.clock.sleep(wait);
           if (this.blocked()) return;
         }
@@ -379,6 +432,14 @@ export class DurableQueue {
     this.startHandler?.({ key, context: entry.context ?? null });
     try {
       const result = await this.target(entry.input, { idempotencyKey: entry.idempotencyKey });
+      if (this.collected) {
+        // Kept for its script, which takes it with the rest: the slot goes to the next call at once.
+        await this.spool(entry.idempotencyKey, result);
+        this.update(key, (current) => ({ ...current, status: 'done', result: null, spooled: true, lastError: null }));
+        this.deps.emit('queue', `${this.deps.id}: done ${key} (kept)`);
+        this.collected?.();
+        return;
+      }
       const done = this.update(key, (current) => ({ ...current, status: 'done', result, lastError: null }));
       if (done) await this.deliver(done);
     } catch (error) {
@@ -410,17 +471,20 @@ export class DurableQueue {
         this.pause('response', errorMessage(error));
         return;
       }
-      const retry = this.deps.config.retry;
+      const retry = this.config().retry;
       // The service's rule says, when one matched; else the queue's own statuses and codes to retry.
       const retryable = action ? action === 'retry' : (status !== undefined && retry.statuses.includes(status)) || retry.codes.includes(code);
       if (retryable && entry.attempts < retry.maxAttempts) {
-        const delay = Math.min(retry.baseDelayMs * 2 ** (entry.attempts - 1), retry.maxDelayMs) + randomBetween(this.deps.random, 0, this.deps.config.jitterMs);
+        const delay = Math.min(retry.baseDelayMs * 2 ** (entry.attempts - 1), retry.maxDelayMs) + randomBetween(this.deps.random, 0, this.config().jitterMs);
         this.update(key, (current) => ({ ...current, status: 'waiting-retry', lastError: errorMessage(error), nextAttemptAt: this.deps.clock.now() + delay }));
         this.deps.emit('queue', `${this.deps.id}: retry ${key} in ${(delay / 1000).toFixed(0)}s (${errorMessage(error)})`);
         return;
       }
       const failed = this.update(key, (current) => ({ ...current, status: 'failed', lastError: errorMessage(error), lastStatus: status ?? null }));
-      if (failed) await this.deliver(failed);
+      if (failed && this.collected) {
+        this.deps.emit('queue', `${this.deps.id}: failed ${key} (${failed.lastError ?? 'Failed.'})`);
+        this.collected();
+      } else if (failed) await this.deliver(failed);
     }
   }
 

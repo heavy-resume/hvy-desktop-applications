@@ -6,7 +6,7 @@ import type { HvyMode, VisualDocument } from './hvy';
 import { applyAppColorTheme, loadWorkspace, mountRoot, rerender } from './main';
 import { normalizeWebCapabilityAuthorizations, normalizeWebCapabilityProfileBindings } from './webCapabilities';
 import { normalizeIntegrationWebMcpApprovals } from './integrationWebMcp';
-import { normalizeCapabilityAuthorizations, normalizeCollectionWorkerLimits } from './webAutomation/settings';
+import { normalizeCapabilityAuthorizations, normalizeCollectionWorkerLimits, normalizeWebApiPages } from './webAutomation/settings';
 import { appSettingsForStorage, appSettingsReferenceFile } from './appSettingsFiles';
 import { pathForFileKey, runtimeDocumentAtPath } from './runtimeDocuments';
 import { isDefaultUntitledSectionTitle, visitBlocksInList } from '../../heavy-file-format/src/section-ops';
@@ -476,6 +476,7 @@ export function canonicalAppSettings(memorySettings: AppSettings): StoredAppSett
     webCapabilityAuthorizations: normalizeWebCapabilityAuthorizations(settings.webCapabilityAuthorizations),
     integrationWebMcpApprovals: normalizeIntegrationWebMcpApprovals(settings.integrationWebMcpApprovals),
     webServiceApprovals: normalizeCapabilityAuthorizations(settings.webServiceApprovals),
+    webApiPages: normalizeWebApiPages(settings.webApiPages),
     webCollectionLimits: normalizeCollectionWorkerLimits(settings.webCollectionLimits),
     scheduledDocuments: normalizeScheduledDocuments(settings.scheduledDocuments),
     scheduledJobsAtOnce: normalizeScheduledJobsAtOnce(settings.scheduledJobsAtOnce),

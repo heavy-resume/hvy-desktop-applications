@@ -100,7 +100,9 @@ than retrying: once the user is idle, the job's document is opened as a
 tab (`selectDocumentTab`), its script runs there (`runUserScript`), and Galaxy
 goes back to the user's tab. Don't add a second way to run or save a document
 for it: a tab a job opened is saved and closed by switching to it, the usual
-Save, and closing it, while the user is idle. Galaxy's own switches for a job (to its
+Save, and closing it, as soon as its work ends. From a job's start until its tab is let go, the
+computer is kept from idle sleep (`setKeepAwake`: Electron's `powerSaveBlocker`,
+Tauri's `keep_awake.rs`). Galaxy's own switches for a job (to its
 tab and back, and its Save and Close) happen under a still copy of the window
 (`behindScreenCover`, `src/ui/screenCover.ts`), so they aren't seen; clicks on
 it go nowhere until Galaxy is back. What the user chose (each job on,
@@ -112,6 +114,14 @@ its button. A job's document is done
 once it has no background work left (`automation.isBusy()`, see "No undo
 during background work"), not after a quiet spell: work waiting its turn, a
 backoff, the network, or a result its script hasn't had yet keeps its tab open.
+A job's limit before its tab is marked "didn't finish" is an hour awake
+(`src/awakeClock.ts`: a 2 s tick, where a much longer gap is time without the
+CPU, so a sleeping computer's time doesn't count). While its work runs, the tab
+a job opened (not one the user took over) is checkpointed each minute awake
+(`checkpointDocument`, `src/mainDocumentSave.ts`): written to its file as it is,
+without switching to it, its scripts held meanwhile (`ScriptCalls.hold`) so
+what's written is between their calls, and left unsaved; its queues' state and
+what its scripts wrote so far survive Galaxy stopping.
 
 ## Background tabs keep working
 
@@ -173,6 +183,39 @@ replaced or disposed (heavy-file-format throws `HvyDisposedCallbackError`).
 The queue then keeps that result for the next handler, and gives it to one
 registered while it was out being handed over. Keep callbacks small too: write what arrived, and leave drawing to the
 document's own hook run.
+
+## Collected queue results (`on_drained`)
+
+A script that processes many results together registers `on_drained` for
+several queues instead of `on_result` (a queue takes one or the other). Fetching
+and processing are then apart:
+
+- Each result is kept as it finishes, in the document's spool
+  (`src/webAutomation/queueSpool.ts`; in the app, `src/queueSpoolStore.ts`: the
+  app's IndexedDB on this computer, an encrypted document's encrypted with its
+  key), and its queue entry only says it's done (`spooled`). The call's slot goes
+  to the next call at once: no script runs between calls.
+- Once every listed queue is drained (nothing queued, running, or waiting to
+  retry; paused counts), `drain` in `src/webAutomation/entryPoints.ts` reads them
+  back and the handler runs once, in one call into the script. Before it,
+  `stageQueueResults` (`src/webAutomation/documentAutomation.ts`) attaches an
+  in-memory database as `galaxy` to the document's live SQLite connection, fills
+  `galaxy.queue_results`, and begins a transaction; after it, one `COMMIT` and one
+  export of the document's database (heavy-file-format's `commit`), or a
+  rollback. The attached database is never saved with the document, and is
+  attached only inside that run: heavy-file-format's export closes and reopens
+  the connection, which drops it.
+- A run that didn't happen (its script run replaced) goes to the handler
+  registered since; one that failed keeps its results for the next drain. A done
+  result missing from the spool processes nothing and pauses the group's queues
+  with reason `spool`.
+- Spooled results are removed once the document is saved after they were
+  processed (`queuesSaved`, called from `webAutomationDocumentSaved` after the
+  file is written); leftovers older than a week are swept at startup.
+
+The FINRA watchlist (`scratch/finra/scripts/load.py`, `on_yahoo`) is the worked
+example: each round's Yahoo answers stored with a few `INSERT … SELECT … FROM
+galaxy.queue_results, json_each(…)` statements, then planned and drawn once.
 
 ## No undo during background work
 

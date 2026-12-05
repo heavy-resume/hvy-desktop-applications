@@ -201,6 +201,11 @@
 .hvy-web-page-progress {
   font-size: 0.85rem;
   font-weight: 600;
+  /* One line while a run goes, its counts in even-width digits: the line never wraps or reflows the document below it. */
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
 
 .hvy-web-page-include {
@@ -357,6 +362,14 @@
   column-gap: 0.75rem;
   row-gap: 0.15rem;
   padding: 0.4rem 0;
+}
+
+/* A web plugin block's checkbox, before its label with room between them: the app's dialog label styles don't reach into
+   a document's blocks. */
+.hvy-web-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 /* Jobs apart by a line, not each in a box of its own. */

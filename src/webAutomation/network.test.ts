@@ -99,6 +99,7 @@ describe('network gate', () => {
       const queue = new DurableQueue({
         slots,
         network: gate,
+        spool: async () => undefined,
         id,
         config: { ...DEFAULT_QUEUE_CONFIG, concurrency: 1, minIntervalMs: 0, jitterMs: 0 },
         clock,

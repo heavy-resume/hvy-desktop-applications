@@ -32,6 +32,7 @@ import { DEFAULT_COLLECTION_WORKER_LIMITS, type AutomationSettingsStore } from '
 import { WEB_API_PLUGIN_ID, WEB_COLLECTION_PLUGIN_ID } from './configs';
 import { ApiTransport, capabilityOrigin, WebApiService, type CallOptions, type WebApiCapability, type WebApiResult } from './webApi';
 import { ScriptCalls } from './scriptCalls';
+import { memoryQueueSpool, type QueueSpool } from './queueSpool';
 
 /** A plugin method the queue can target, resolved through the plugin-to-plugin call interface. */
 /** What an on_records handler is told: the records written, or the item whose page a run starts reading. */
@@ -87,6 +88,29 @@ export interface WebAutomationDocumentDeps {
   unattended?(): boolean;
   /** A call into the document's scripts ran: what it wrote (its database, its blocks) is a change to the document. */
   scriptRan?(): void;
+  /** Where its queues keep the results its scripts collect (`on_drained`): in memory without one. */
+  spool?: QueueSpool;
+}
+
+/** A collected result, as a script's `on_drained` handler gets it (into galaxy.queue_results): its result as JSON. */
+export interface DrainedResult {
+  queueId: string;
+  key: string;
+  status: 'done' | 'failed' | 'cancelled';
+  httpStatus: number | null;
+  error: string | null;
+  /** The context it was enqueued with, as JSON. */
+  context: string;
+  /** The target's answer, as JSON; null unless done. */
+  result: string | null;
+}
+
+/** Collected results are processed by their script together, once all its queues are drained. */
+interface DrainGroup {
+  queueIds: string[];
+  /** Resolves whether its script processed them: false keeps them for the next run. */
+  process(results: DrainedResult[]): Promise<boolean>;
+  running: boolean;
 }
 
 export function createWebAutomationRuntime(deps: WebAutomationRuntimeDeps) {
@@ -95,7 +119,7 @@ export function createWebAutomationRuntime(deps: WebAutomationRuntimeDeps) {
   // Offline, nothing goes to a site that isn't local; a site that couldn't be reached is tried again after a while.
   const network = new NetworkGate({ connectivity: deps.connectivity ?? ALWAYS_ONLINE, clock: deps.clock, emit });
   const scheduler = new WorkerScheduler({ ...deps.scheduler, host: deps.host, clock: deps.clock, random: deps.random, emit, network });
-  const transport = new ApiTransport({ scheduler, host: deps.host, clock: deps.clock, emit, network });
+  const transport = new ApiTransport({ scheduler, host: deps.host, clock: deps.clock, emit, network, settings: deps.settings });
   const sessions = new SessionService({ host: deps.host, transport, settings: deps.settings, clock: deps.clock, emit });
   // The text a served document contributes to an input is the reference Markdown export, as the Heavy Resume
   // extension sends.
@@ -212,9 +236,20 @@ export function createWebAutomation(runtime: WebAutomationRuntime, document: Web
   let busy = false;
   // Calls into its scripts not yet over: waiting their turn, or running.
   let calling = 0;
+  const spool = deps.spool ?? memoryQueueSpool();
+  // Script handlers that take several queues' results together (on_drained), by their queues.
+  const drainGroups = new Map<string, DrainGroup>();
+  // A queue's results go to one kind of handler: each as it comes (on_result), or collected (on_drained).
+  const resultQueueIds = new Set<string>();
+  const drainedQueueIds = new Set<string>();
+  // Results its scripts processed, kept in the spool until the document is saved after them (then what they wrote is
+  // in the file); `saving`: those a save being written now covers.
+  let processed: Array<{ queueId: string; idempotencyKey: string }> = [];
+  let saving: Array<{ queueId: string; idempotencyKey: string }> = [];
   function isBusy(): boolean {
     return outstanding > 0
       || calling > 0
+      || [...drainGroups.values()].some((group) => group.running)
       || [...queues.values()].some((item) => item.hasWork())
       || collections.getState().some((run) => run.status === 'running');
   }
@@ -264,6 +299,9 @@ export function createWebAutomation(runtime: WebAutomationRuntime, document: Web
     return profile.id;
   }
 
+  // Each queue that calls a web API, by its capability: allowing that service resumes the queue (resumeAfterAllowed).
+  const queueCapabilities = new Map<string, string>();
+
   /**
    * A queue that calls a web API, paused because its account was signed out, resumes once that account (the site, in
    * the profile this document uses there) is signed in again: the sign-in was the user's answer. Other pauses wait
@@ -272,6 +310,7 @@ export function createWebAutomation(runtime: WebAutomationRuntime, document: Web
   function resumeAfterSignIn(queueId: string, target: PluginCallTarget): void {
     const capabilityId = target.pluginId === WEB_API_PLUGIN_ID && typeof target.args.capabilityId === 'string' ? target.args.capabilityId : null;
     if (!capabilityId) return;
+    queueCapabilities.set(queueId, capabilityId);
     const watcherKey = `queue\0${queueId}`;
     sessionWatchers.get(watcherKey)?.();
     sessionWatchers.set(watcherKey, sessions.onChange((state) => {
@@ -282,6 +321,61 @@ export function createWebAutomation(runtime: WebAutomationRuntime, document: Web
       emit('queue', `${queueId}: signed in again, resuming`);
       item.resume();
     }));
+  }
+
+  /**
+   * The queues calling a service, paused because the document wasn't allowed to use it, resume once it is: allowing it
+   * was the user's answer, as signing in again is (resumeAfterSignIn). A queue the user paused waits for Resume.
+   */
+  function resumeAfterAllowed(capabilityId: string): void {
+    for (const [queueId, queueCapability] of queueCapabilities) {
+      const item = queues.get(queueId);
+      const paused = item?.getState();
+      if (!item || queueCapability !== capabilityId || !paused?.paused || paused.pauseReason !== 'not_authorized') continue;
+      emit('queue', `${queueId}: ${capabilityId} allowed, resuming`);
+      item.resume();
+    }
+  }
+
+  /**
+   * A group's results, once none of its queues has anything queued, running, or waiting to retry (paused counts as
+   * drained, as for being busy): read back from the spool and given to its script in one call. A result missing from
+   * the spool (kept on another computer, or cleared) stops it: nothing is processed, and its queues pause saying why.
+   */
+  async function drain(group: DrainGroup): Promise<void> {
+    if (group.running || !group.queueIds.every((queueId) => queue(queueId).isIdle())) return;
+    const pending = group.queueIds.flatMap((queueId) => queue(queueId).unhandled().map((entry) => ({ queueId, entry })));
+    if (!pending.length) return;
+    group.running = true;
+    let processedThese = false;
+    const process = group.process;
+    try {
+      const results: DrainedResult[] = [];
+      for (const { queueId, entry } of pending) {
+        const result = entry.status !== 'done' ? null : entry.spooled ? await spool.get(queueId, entry.idempotencyKey) : JSON.stringify(entry.result ?? null);
+        if (entry.status === 'done' && result === null) {
+          for (const id of group.queueIds) queue(id).pause('spool', 'A fetched result is missing from this computer\'s temporary storage, so nothing was processed.');
+          return;
+        }
+        const status = entry.status as DrainedResult['status'];
+        results.push({ queueId, key: entry.key, status, httpStatus: entry.lastStatus ?? null, error: status === 'done' ? null : entry.lastError ?? (status === 'failed' ? 'Failed.' : null), context: JSON.stringify(entry.context ?? null), result });
+      }
+      processedThese = await process(results);
+      if (processedThese) {
+        for (const queueId of group.queueIds) queue(queueId).handled(pending.filter((item) => item.queueId === queueId).map((item) => item.entry.idempotencyKey));
+        processed.push(...pending.filter((item) => item.entry.spooled).map((item) => ({ queueId: item.queueId, idempotencyKey: item.entry.idempotencyKey })));
+      }
+    } finally {
+      group.running = false;
+      noteBusy();
+    }
+    // More may have finished while it ran; or its script run was replaced meanwhile (the load script ran again, as the
+    // last round's commit makes it), and the handler registered since gets them.
+    if (processedThese || group.process !== process) void drain(group);
+  }
+
+  function drainAll(): void {
+    for (const group of drainGroups.values()) void drain(group);
   }
 
   function queue(queueId: string): DurableQueue {
@@ -326,6 +420,7 @@ export function createWebAutomation(runtime: WebAutomationRuntime, document: Web
         authorizations: recordAuthorization(settings.authorizations, deps.documentPath(), capability.capabilityId, webApi.authorizationParts(capability), profileId, deps.clock.now(), capability.name),
       }));
       for (const [key, handOver] of sessionHandovers) if (key.startsWith(`${capability.capabilityId}\0`)) handOver();
+      resumeAfterAllowed(capability.capabilityId);
     },
 
     // UI: app settings, "Web services for this file", unchecking a service and saving. The next use asks again.
@@ -503,16 +598,18 @@ export function createWebAutomation(runtime: WebAutomationRuntime, document: Web
     // memory from an earlier open of this file is reattached with that state, and the block's settings now: what it did
     // since for the saved entries stays (a call that finished while the file was closed), and entries never saved go
     // with the unsaved changes.
-    openQueue(queueId: string, target: PluginCallTarget, config: QueueConfig = DEFAULT_QUEUE_CONFIG, saved: QueueState | null = null): void {
+    // `settings`: the queue's settings as its block has them now, read as they're used (an edit applies at once).
+    openQueue(queueId: string, target: PluginCallTarget, config: QueueConfig = DEFAULT_QUEUE_CONFIG, saved: QueueState | null = null, settings: (() => QueueConfig) | null = null): void {
       // A Web API call that can't reach its site comes back unreachable at once: the queue waits for the site, without
       // holding a queue-job slot.
       const unreachableNow = target.pluginId === WEB_API_PLUGIN_ID ? { wait: false } : {};
       const call: QueueTarget = async (input, { idempotencyKey }) => deps.callPlugin(target.pluginId, target.method, { ...target.args, input, idempotencyKey, ...unreachableNow });
       const registryKey = `${deps.documentPath()}\u0000${queueId}`;
+      const keep = (idempotencyKey: string, result: unknown) => spool.put(queueId, idempotencyKey, JSON.stringify(result ?? null));
       const existing = runtime.queues.get(registryKey);
       if (existing) {
         existing.reopen(saved, config);
-        existing.attach(call);
+        existing.attach(call, keep, settings);
         existing.onHandedOver(noteBusy);
         queues.set(queueId, existing);
         resumeAfterSignIn(queueId, target);
@@ -528,6 +625,8 @@ export function createWebAutomation(runtime: WebAutomationRuntime, document: Web
         target: call,
         slots: runtime.queueSlots,
         network: runtime.network,
+        spool: keep,
+        ...(settings ? { settings } : {}),
       });
       if (saved) item.restore(saved);
       item.onHandedOver(noteBusy);
@@ -538,7 +637,18 @@ export function createWebAutomation(runtime: WebAutomationRuntime, document: Web
 
     // Document save: what the queue block keeps (DocumentAutomation.saveQueues writes it before serializing).
     savedQueueState(queueId: string): QueueState {
+      saving = [...processed];
       return queue(queueId).savedState();
+    },
+
+    // Document saved (DocumentAutomation.saved): the results processed before it are in the file now, as what their
+    // script wrote, so the spool lets them go.
+    queuesSaved(): void {
+      const covered = new Set(saving.map((item) => `${item.queueId}\u0000${item.idempotencyKey}`));
+      processed = processed.filter((item) => !covered.has(`${item.queueId}\u0000${item.idempotencyKey}`));
+      const done = saving;
+      saving = [];
+      if (done.length) void spool.remove(done);
     },
 
     // UI: scripting doc.plugins.call(queue, "enqueue", …), called from an item's Evaluate form.
@@ -548,7 +658,23 @@ export function createWebAutomation(runtime: WebAutomationRuntime, document: Web
 
     // UI: scripting doc.plugins.call(queue, "on_result", { handler }), registered by the document load script.
     onQueueResult(queueId: string, handler: QueueResultHandler): void {
+      if (drainedQueueIds.has(queueId)) throw new WebAutomationError('invalid_request', `Queue "${queueId}" already has an on_drained handler; a queue takes on_result or on_drained, not both.`);
+      resultQueueIds.add(queueId);
       queue(queueId).onResult(handler);
+    },
+
+    // UI: scripting doc.plugins.call(queue, "on_drained", { queueIds, handler }), registered by the document's load script:
+    // these queues' results are kept (the spool) as they finish, and processed together once all of them are drained.
+    onQueuesDrained(queueIds: string[], process: (results: DrainedResult[]) => Promise<boolean>): void {
+      const taken = queueIds.find((queueId) => resultQueueIds.has(queueId));
+      if (taken) throw new WebAutomationError('invalid_request', `Queue "${taken}" already has an on_result handler; a queue takes on_result or on_drained, not both.`);
+      for (const queueId of queueIds) drainedQueueIds.add(queueId);
+      const groupKey = [...queueIds].sort().join('\u0000');
+      const group = drainGroups.get(groupKey);
+      // Registered again (its load script ran again): the same group, so a run still going isn't doubled.
+      if (group) group.process = process;
+      else drainGroups.set(groupKey, { queueIds: [...queueIds], process, running: false });
+      for (const queueId of queueIds) queue(queueId).collect(drainAll);
     },
 
     // UI: scripting doc.plugins.call(queue, "on_start", { handler }), registered by the document's load script: told as
@@ -607,6 +733,11 @@ export function createWebAutomation(runtime: WebAutomationRuntime, document: Web
         calling -= 1;
         active();
       });
+    },
+
+    /** Holds the calls into the document's scripts until let go (a checkpoint writing it): see ScriptCalls.hold. */
+    holdScriptCalls(): () => void {
+      return scriptCalls.hold();
     },
 
     /** Work a script of the document started through a plugin (a fetch, a page read, a call): counted until it ends. */

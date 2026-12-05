@@ -201,16 +201,18 @@ export function renderThemePreviewPanel(enabled: boolean): string {
       label: 'Controls',
       detail: 'Button, input, and ghost component controls',
       className: 'theme-preview-button-card',
-      variables: ['--hvy-button-bg', '--hvy-button-text', '--hvy-button-hover-bg', '--hvy-button-hover-text', '--hvy-border-input', '--hvy-ghost-border', '--hvy-focus', '--hvy-shadow-md'],
+      variables: ['--hvy-button-bg', '--hvy-button-text', '--hvy-button-hover-bg', '--hvy-button-hover-text', '--hvy-border-input', '--hvy-ghost-border', '--hvy-focus', '--hvy-shadow-md', '--hvy-danger-button-bg', '--hvy-danger-button-text'],
       states: [
         { id: 'rest', label: 'Rest', variables: ['--hvy-button-bg', '--hvy-button-text', '--hvy-border-input'] },
         { id: 'hover', label: 'Hover', variables: ['--hvy-button-hover-bg', '--hvy-button-hover-text', '--hvy-focus', '--hvy-shadow-md'] },
         { id: 'ghost', label: 'Ghost', variables: ['--hvy-surface-alt', '--hvy-ghost-border', '--hvy-text-muted'] },
+        { id: 'danger', label: 'Danger', variables: ['--hvy-danger-button-bg', '--hvy-danger-button-text'] },
       ],
       html: `<div class="theme-demo-controls">
         <button type="button" class="hvy-galaxy-button theme-demo-button" data-theme-demo-state="rest" ${enabled ? '' : 'disabled'}>Generate</button>
         <button type="button" class="hvy-galaxy-button theme-demo-button theme-demo-button-hover" data-theme-demo-state="hover" ${enabled ? '' : 'disabled'}>Generate</button>
         <div class="theme-demo-ghost-input" data-theme-demo-state="ghost">Add component</div>
+        <button type="button" class="hvy-galaxy-button danger-button" data-theme-demo-state="danger" ${enabled ? '' : 'disabled'}>Delete</button>
       </div>`,
     },
     {

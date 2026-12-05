@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { AnchorCheck, BrowserHost, ExtractedRecord, HostResponse, NavigationEvent, PageInspection, PatternMatch } from './host';
+import type { AnchorCheck, BrowserHost, ExtractedRecord, HostResponse, NavigationEvent, PageInfo, PageInspection, PatternMatch } from './host';
 import { expandedPattern, LINK_FIELD_ID, type IntegrationPatternMatcher } from './integrationPatterns';
 import type { SitePatternDefinition } from './sitePatterns';
 import { state } from '../state';
@@ -162,6 +162,7 @@ function createNativeBrowserHost(transport: HostTransport): BrowserHost {
     },
 
     request: (workerId, hostRequest) => call<HostResponse>('request', { workerId, request: hostRequest }),
+    pageInfo: (workerId) => call<PageInfo>('page-info', { workerId }),
     fetchFile: async (url, options) => new Uint8Array(await call<ArrayBuffer | Uint8Array>('fetch-file', { url, maxBytes: options.maxBytes })),
     openUserWindow: async (profileId, url) => {
       await call('open-user-window', { profileId, browserStoreId: browserStoreOf(profileId), profileName: profileNameOf(profileId), url });

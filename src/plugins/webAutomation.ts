@@ -1,4 +1,5 @@
 import type { JsonObject } from '../../../heavy-file-format/src/hvy/types';
+import { redrawWhenFree } from './redrawWhenFree';
 import type { HvyPlugin, HvyPluginContext, HvyPluginFactory, HvyPluginInstance } from '../../../heavy-file-format/src/plugins/types';
 import type { VisualBlock } from '../../../heavy-file-format/src/editor/types';
 import { openExternalUrl, readSystemClipboardText } from '../backend';
@@ -35,6 +36,13 @@ function paragraph(text: string, className?: string): HTMLParagraphElement {
   element.className = className ? `hvy-web-automation-text ${className}` : 'hvy-web-automation-text';
   element.textContent = text;
   return element;
+}
+
+/** A run's progress line: one line that cuts off at the block's edge (its CSS), with the whole of it on hover. */
+function progressLine(text: string, className: string): HTMLParagraphElement {
+  const line = paragraph(text, className);
+  line.title = text;
+  return line;
 }
 
 function heading(text: string): HTMLElement {
@@ -99,22 +107,24 @@ function statusRow(text: string, buttons: HTMLElement): HTMLElement {
 /**
  * A reader that rerenders from the automation's published state: on every
  * automation event, and after the reader's own actions. Rendering opens the
- * document's automation, inside the document's state runtime.
+ * document's automation, inside the document's state runtime. Not while it's in use (redrawWhenFree).
  */
 function reader(ctx: HvyPluginContext, render: (root: HTMLElement, lookup: DocumentAutomationLookup, sync: () => void) => void): HvyPluginInstance {
   const root = document.createElement('div');
   root.className = 'hvy-web-capability hvy-web-automation';
   const lookup = resolveDocumentAutomation(ctx);
   let scheduled = false;
-  const sync = () => {
-    scheduled = false;
+  const sync = redrawWhenFree(root, () => {
     root.replaceChildren();
     render(root, lookup, sync);
-  };
+  });
   const unsubscribe = subscribeWebAutomation(() => {
     if (scheduled) return;
     scheduled = true;
-    requestAnimationFrame(sync);
+    requestAnimationFrame(() => {
+      scheduled = false;
+      sync();
+    });
   });
   sync();
   return { element: root, refresh: sync, unmount: unsubscribe };
@@ -351,7 +361,7 @@ function select(name: string, options: Array<[string, string]>, current: string)
 
 function checkboxRow(text: string, checked: boolean, onChange: (checked: boolean) => void): HTMLLabelElement {
   const label = document.createElement('label');
-  label.className = 'checkbox-row';
+  label.className = 'checkbox-row hvy-web-checkbox';
   const input = document.createElement('input');
   input.type = 'checkbox';
   input.className = 'hvy-galaxy-input';
@@ -428,12 +438,13 @@ function configEditor(
     draw();
     return result.ok ? [] : result.errors;
   };
-  const draw = () => {
+  // Not while it's in use (redrawWhenFree): a field's change, on blur, as the next control is pressed, would redraw it away.
+  const draw = redrawWhenFree(root, () => {
     root.replaceChildren();
     const problem = paragraph(refused, 'hvy-web-error');
     problem.setAttribute('role', 'alert');
     render(root, { config: stored(), commit, problem });
-  };
+  });
   draw();
   return { element: root, refresh: draw };
 }
@@ -1662,15 +1673,18 @@ function openPageDialog(ctx: HvyPluginContext, collection: CollectionDefinition,
   address.focus();
 }
 
-/** A start page's part of a run, in a line: what it is doing while the run goes, and how it went afterwards. */
+/**
+ * A start page's part of a run, in a line: how far it has got while the run goes (counts only, not the page or item it is
+ * on, so the line keeps its size as the run goes), and how it went afterwards.
+ */
 function pageProgressText(progress: StartPageProgress, items: string, needsYou: boolean): string {
   const listed = `${progress.found} found, ${progress.known} already in the list`;
   // The start page the run is on when it waits for the user: the card below, and the toolbar, say why.
   if (needsYou && (progress.status === 'reading' || progress.status === 'collecting')) return 'Needs you: a page here doesn’t look as expected. Show it from below.';
   switch (progress.status) {
     case 'waiting': return 'Waiting for its turn…';
-    case 'reading': return progress.pages ? `Reading the list: page ${progress.pages}, ${listed}${progress.current ? ` · ${progress.current}` : ''}` : 'Opening the list…';
-    case 'collecting': return `Collecting ${progress.read + 1} of ${progress.toCollect}${progress.current ? `: ${progress.current}` : ''} (${listed})`;
+    case 'reading': return progress.pages ? `Reading the list: page ${progress.pages}, ${listed}` : 'Opening the list…';
+    case 'collecting': return `Collecting ${progress.read + 1} of ${progress.toCollect} (${listed})`;
     // What a finished run found, after when it was checked.
     case 'done': return `${progress.collected} new, ${progress.listed ? `${progress.listed} not read yet, ` : ''}${progress.leftUnread ? `${progress.leftUnread} left unread, ` : ''}${progress.known} already in the list, ${progress.problems} with problems (${progress.found} ${items} on ${progress.pages} ${progress.pages === 1 ? 'page' : 'pages'})`;
     case 'stopped': return `Last run stopped after ${progress.read} of ${progress.toCollect}.`;
@@ -1855,7 +1869,7 @@ function limitFields(collection: CollectionDefinition, current: Limits, defaults
     stop.name = 'stopAtKnownPage';
     stop.checked = current.stopAtKnownPage === true;
     const stopLabel = document.createElement('label');
-    stopLabel.className = 'checkbox-row';
+    stopLabel.className = 'checkbox-row hvy-web-checkbox';
     const stopName = document.createElement('span');
     stopName.textContent = stopText;
     stopLabel.append(stop, stopName);
@@ -2037,7 +2051,7 @@ function pagesSection(ctx: HvyPluginContext, collection: CollectionDefinition, r
     const status = latest?.problem
       ? paragraph(`Couldn’t read this page. ${latest.problem}`, 'hvy-web-error')
       : latest && latest.progress.status !== 'done'
-        ? paragraph(pageProgressText(latest.progress, items(collection), latest.needsYou), latest.needsYou ? 'hvy-web-page-progress hvy-web-page-needs-you' : latest.running ? 'hvy-web-page-progress' : 'hvy-web-page-hint')
+        ? progressLine(pageProgressText(latest.progress, items(collection), latest.needsYou), latest.needsYou ? 'hvy-web-page-progress hvy-web-page-needs-you' : latest.running ? 'hvy-web-page-progress' : 'hvy-web-page-hint')
         : paragraph(`${checkedText(page, now)}${latest ? ` · ${pageProgressText(latest.progress, items(collection), false)}` : ''}`, 'hvy-web-page-hint');
     const schedule = paragraph(page.disabled ? 'Disabled: fetching everything skips it' : scheduleText(collection, page, now), 'hvy-web-page-hint');
     const edit = button('Edit');
@@ -2188,8 +2202,9 @@ const queueView: HvyPluginFactory = (ctx) => reader(ctx, (root, lookup, sync) =>
   const waiting = count(['queued', 'waiting-retry']);
   const running = count(['running']);
   const failed = queue.entries.filter((entry) => entry.status === 'failed');
-  // An idle queue is an implementation detail: it shows only while it has work, is paused, or has failures.
-  root.hidden = !queue.paused && !queue.awaitingResume && waiting + running + failed.length === 0;
+  // An idle queue is an implementation detail to readers: it shows only while it has work, is paused, or has failures. In
+  // the editor it always shows (its heading and counts), so the block can be found to edit.
+  root.hidden = ctx.view !== 'editor' && !queue.paused && !queue.awaitingResume && waiting + running + failed.length === 0;
   if (root.hidden) return;
   root.append(heading(`Queue: ${queueId}`), status(`${waiting} waiting, ${running} running, ${count(['done'])} done, ${failed.length} failed.`));
   const resume = button('Resume', true);
@@ -2289,10 +2304,12 @@ function sameTiming(left: ScheduleTiming, right: ScheduleTiming): boolean {
  * default), it shows the default's value until given its own, and a value the same as the default is the default:
  * told as none of its own (undefined), so it follows the default as that changes.
  */
-export function timingInput(name: string, own: ScheduleTiming | undefined, onChange: (timing: ScheduleTiming | undefined) => void, options: { fallback?: ScheduleTiming } = {}): HTMLElement {
+/** `typing`: told of the number as it's typed, before it's left (a draft, such as the schedule block's, to keep up with). */
+export function timingInput(name: string, own: ScheduleTiming | undefined, onChange: (timing: ScheduleTiming | undefined) => void, options: { fallback?: ScheduleTiming; typing?: (timing: ScheduleTiming | undefined) => void } = {}): HTMLElement {
   const { fallback } = options;
   const timing = (own ?? fallback) as ScheduleTiming;
-  const tell = (next: ScheduleTiming) => onChange(fallback && sameTiming(next, fallback) ? undefined : next);
+  const settled = (next: ScheduleTiming) => (fallback && sameTiming(next, fallback) ? undefined : next);
+  const tell = (next: ScheduleTiming) => onChange(settled(next));
   const row = document.createElement('span');
   row.className = 'hvy-web-schedule-frequency';
   const mode = document.createElement('select');
@@ -2329,11 +2346,22 @@ export function timingInput(name: string, own: ScheduleTiming | undefined, onCha
       element.selected = option === unit;
       units.append(element);
     }
-    const changed = () => {
+    const typed = (): ScheduleTiming | null => {
       const next = Number(value.value);
-      if (Number.isFinite(next) && next > 0) tell({ every: Math.max(SCHEDULE_MIN_MINUTES, next * FREQUENCY_UNITS[units.value as keyof typeof FREQUENCY_UNITS]) });
+      return Number.isFinite(next) && next > 0 ? { every: Math.max(SCHEDULE_MIN_MINUTES, next * FREQUENCY_UNITS[units.value as keyof typeof FREQUENCY_UNITS]) } : null;
+    };
+    const changed = () => {
+      const next = typed();
+      if (next) tell(next);
     };
     value.addEventListener('change', changed);
+    if (options.typing) {
+      const typing = options.typing;
+      value.addEventListener('input', () => {
+        const next = typed();
+        if (next) typing(settled(next));
+      });
+    }
     units.addEventListener('change', changed);
     row.append(value, units);
     return row;
@@ -2398,11 +2426,19 @@ const scheduleView: HvyPluginFactory = (ctx) => {
     // What is in effect, in the header: the job that runs next, its last turn and its next.
     const status = scheduleStatusText(saved, Date.now(), scheduledJobWaitsIn(path));
     if (status) header.append(paragraph(status, 'hvy-web-page-hint hvy-web-schedule-status'));
-    const edit = (next: (document: ScheduledDocument) => ScheduledDocument) => {
-      const changed = next(shown);
+    // `typing`: a number as it's typed: the draft keeps up, and Cancel and Apply with it, without redrawing the field
+    // being typed in (redrawn once it's left), so Apply is ready to click when the typing ends.
+    const edit = (next: (document: ScheduledDocument) => ScheduledDocument, typing = false) => {
+      const changed = next(draft ? { ...saved, ...draft } : saved);
       const unchanged = JSON.stringify(changed.choices) === JSON.stringify(saved.choices) && changed.idleMinutes === saved.idleMinutes;
       draft = unchanged ? null : { choices: changed.choices, idleMinutes: changed.idleMinutes };
-      sync();
+      if (!typing) {
+        sync();
+        return;
+      }
+      cancel.disabled = !draft;
+      apply.disabled = !draft;
+      pending.hidden = !draft;
     };
     const list = document.createElement('div');
     list.setAttribute('role', 'list');
@@ -2412,7 +2448,9 @@ const scheduleView: HvyPluginFactory = (ctx) => {
       item.setAttribute('role', 'listitem');
       item.className = 'hvy-web-schedule-job';
       const on = checkboxRow(job.name, shown.choices[job.id]?.on === true, (checked) => edit((document) => withJobOn(document, job.id, checked)));
-      const frequency = timingInput(job.name, jobTiming(shown, job.id), (timing) => timing && edit((document) => withJobTiming(document, job.id, timing)));
+      const frequency = timingInput(job.name, jobTiming(shown, job.id), (timing) => timing && edit((document) => withJobTiming(document, job.id, timing)), {
+        typing: (timing) => timing && edit((document) => withJobTiming(document, job.id, timing), true),
+      });
       // Run now: triggered at once, without waiting for idle, as if its button were pressed.
       const run = button('Run now');
       run.classList.add('hvy-web-schedule-run');
@@ -2436,10 +2474,12 @@ const scheduleView: HvyPluginFactory = (ctx) => {
     idle.min = '1';
     idle.className = 'hvy-galaxy-input hvy-web-schedule-every';
     idle.title = 'A job starts only once you haven’t typed, clicked, or scrolled in Galaxy for this long.';
-    idle.addEventListener('change', () => {
+    const idleTyped = (typing: boolean) => {
       const minutes = Math.round(Number(idle.value));
-      if (Number.isFinite(minutes) && minutes >= 1) edit((document) => ({ ...document, idleMinutes: minutes }));
-    });
+      if (Number.isFinite(minutes) && minutes >= 1) edit((document) => ({ ...document, idleMinutes: minutes }), typing);
+    };
+    idle.addEventListener('input', () => idleTyped(true));
+    idle.addEventListener('change', () => idleTyped(false));
     const before = document.createElement('span');
     before.textContent = 'Wait until idle';
     const after = document.createElement('span');
@@ -2448,6 +2488,7 @@ const scheduleView: HvyPluginFactory = (ctx) => {
     wait.className = 'hvy-web-schedule-frequency hvy-web-schedule-idle';
     wait.append(before, idle, after);
     // Apply keeps the changes (onto what is in effect now: a job's turn may have been recorded meanwhile); Cancel drops them.
+    const pending = paragraph('Not applied yet', 'hvy-web-page-hint hvy-web-schedule-pending');
     const cancel = button('Cancel');
     cancel.disabled = !draft;
     cancel.addEventListener('click', () => {
@@ -2467,7 +2508,8 @@ const scheduleView: HvyPluginFactory = (ctx) => {
     // The document's wait (for all its jobs) on the same line as Cancel and Apply.
     const footer = actions(cancel, apply);
     footer.classList.add('hvy-web-schedule-actions');
-    if (draft) footer.prepend(paragraph('Not applied yet', 'hvy-web-page-hint hvy-web-schedule-pending'));
+    pending.hidden = !draft;
+    footer.prepend(pending);
     footer.prepend(wait);
     root.append(footer);
   });

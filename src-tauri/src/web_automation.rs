@@ -378,10 +378,11 @@ fn web_automation_page_command(app: &AppHandle, command: &str, args: &serde_json
             loads.wait(started, finished, Some(WEB_AUTOMATION_NAVIGATION_GRACE))?;
             web_automation_location(&window, &loads)
         }
-        "inspect" | "request" => {
+        "inspect" | "request" | "page-info" => {
             let (window, _) = web_automation_worker(app, web_automation_text(args, "workerId")?)?;
             let argument = args.get("request").cloned().unwrap_or(serde_json::Value::Null);
-            match web_automation_page_call(&window, command, &argument)? {
+            let name = if command == "page-info" { "pageInfo" } else { command };
+            match web_automation_page_call(&window, name, &argument)? {
                 WebAutomationPageResult::Value(value) => Ok(value),
                 WebAutomationPageResult::Navigated => Err(AppError::Message("The page changed before it answered.".into())),
             }

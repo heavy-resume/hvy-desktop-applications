@@ -442,8 +442,10 @@ export function bindClickEvents(root: HTMLElement, handlers: UiHandlers, state: 
     if (action === 'stop-background-run') handlers.stopBackgroundRun(target.dataset.path ?? '', target.dataset.runId ?? '');
     if (action === 'pause-background-queue') handlers.pauseBackgroundQueue(target.dataset.path ?? '', target.dataset.queueId ?? '');
     if (action === 'resume-background-queue') handlers.resumeBackgroundQueue(target.dataset.path ?? '', target.dataset.queueId ?? '');
+    if (action === 'go-to-background-queue') handlers.goToBackgroundQueue(target.dataset.path ?? '', target.dataset.target ?? '');
     if (action === 'pause-all-background-queues') handlers.pauseAllBackgroundQueues();
     if (action === 'stop-background-queue') handlers.stopBackgroundQueue(target.dataset.path ?? '', target.dataset.queueId ?? '');
+    if (action === 'dismiss-background-failure') handlers.dismissBackgroundFailure(target.dataset.path ?? '', target.dataset.queueId ?? '', target.dataset.key ?? '');
     if (action === 'stop-all-background-work') handlers.stopAllBackgroundWork();
     if (action === 'confirm-plugin-approvals') {
       const dialog = target.closest<HTMLElement>('.plugin-approval-dialog');

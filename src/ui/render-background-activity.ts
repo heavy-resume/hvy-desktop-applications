@@ -92,11 +92,12 @@ function queueRow(path: string, queue: BackgroundQueueSummary): string {
     <li class="background-activity-row">
       <span class="background-activity-row-text">${escapeHtml(queue.queueId)}: ${escapeHtml(counts)}${paused ? ` · ${escapeHtml(paused)}` : ''}</span>
       <span class="background-activity-actions">
+        ${queue.goTo ? `<button class="hvy-galaxy-button" type="button" data-action="go-to-background-queue" data-path="${escapeAttr(path)}" data-target="${escapeAttr(queue.goTo)}">Go to</button>` : ''}
         ${action ? `<button class="hvy-galaxy-button" type="button" data-action="${action}-background-queue" ${data}>${action === 'resume' ? 'Resume' : 'Pause'}</button>` : ''}
         ${canStop(queue) ? `<button class="hvy-galaxy-button" type="button" data-action="stop-background-queue" ${data}>Stop</button>` : ''}
       </span>
     </li>${queue.failures.map(({ key, error }) => `
-    <li class="background-activity-failure"><span class="background-activity-failure-key">${escapeHtml(key)}</span> ${escapeHtml(error)}</li>`).join('')}`;
+    <li class="background-activity-failure"><span class="background-activity-failure-key">${escapeHtml(key)}</span> ${escapeHtml(error)}<button class="hvy-galaxy-button background-activity-dismiss" type="button" data-action="dismiss-background-failure" ${data} data-key="${escapeAttr(key)}">Dismiss</button></li>`).join('')}`;
 }
 
 function time(at: number): string {

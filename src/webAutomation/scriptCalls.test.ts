@@ -79,4 +79,17 @@ describe('calls into a document\'s scripts', () => {
       process.off('uncaughtException', onError);
     }
   });
+
+  it('starts no call while held (a checkpoint writing the document), and the calls waiting then run in order', async () => {
+    const clock = new VirtualClock();
+    const calls = new ScriptCalls(clock);
+    const ran: number[] = [];
+    const release = calls.hold();
+    const done = [1, 2].map((index) => calls.call(() => ran.push(index)));
+    await clock.runUntil(() => false, 100);
+    expect(ran).toEqual([]);
+    release();
+    expect(await Promise.all(done)).toEqual([true, true]);
+    expect(ran).toEqual([1, 2]);
+  });
 });

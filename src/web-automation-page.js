@@ -40,6 +40,15 @@
       return { status: result?.status === 'executed' ? 'executed' : 'no_match' };
     },
 
+    /**
+     * What the page is: its address, its type (text/html, or a text file's or an image's own), and the icon it names
+     * (link rel="icon"), if any. API calls are made from a page with no scripts of its own when the site has one (webApi.ts).
+     */
+    pageInfo() {
+      const icon = document.querySelector('link[rel~="icon" i]');
+      return { url: location.href, contentType: document.contentType || '', icon: icon ? icon.href : null };
+    },
+
     /** Same-origin, credentialed request made from inside the page. */
     async request(hostRequest) {
       let response;

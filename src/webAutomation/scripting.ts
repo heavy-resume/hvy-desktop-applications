@@ -1,7 +1,7 @@
 import { queueWebCapabilityScriptOperation, type WebCapabilityScriptCallback } from '../plugins/webCapabilityScripting';
 import type { CollectedRecord } from './records';
 import type { CollectionDefinition, ExtractItem, RecordConsumer } from './collection';
-import type { WebAutomation } from './entryPoints';
+import type { DrainedResult, WebAutomation } from './entryPoints';
 import type { QueueResult } from './queue';
 import { WebAutomationError } from './errors';
 import { servedDocumentSessionKey, type WebApiCapability } from './webApi';
@@ -32,6 +32,13 @@ export interface DocumentAutomationLookup {
   /** The document's database changed outside a script: its views redraw, and its document hooks run. */
   databaseChanged(): void;
   /**
+   * Collected queue results (`on_drained`) for a script handler to process in SQL: `load` puts them in
+   * galaxy.queue_results (an attached in-memory database, never saved with the document) and opens one transaction;
+   * the handler's writes go in it; `commit` saves the document's database once (galaxy goes with it), `rollback` keeps
+   * none of it. Used within one call into the script, so nothing else touches the database between.
+   */
+  stageQueueResults(): Promise<QueueResultsStaging>;
+  /**
    * Opens an item of a collection in the default browser, outside Galaxy (as you see it there, signed in or not as you
    * are): only an item the collection's output holds, so a script opens no other address.
    */
@@ -44,6 +51,12 @@ export interface DocumentAutomationLookup {
   setSchedulePauses(paused: Record<string, string>): void;
   /** What the user chose for the document's jobs (app settings): each on or off, its last turn; null if never set up. */
   scheduled(): ScheduledDocument | null;
+}
+
+export interface QueueResultsStaging {
+  load(results: DrainedResult[]): void;
+  commit(): void;
+  rollback(): void;
 }
 
 export type DocumentAutomationResolver = (ctx: Pick<ScriptingContext, 'rawDocument'>) => DocumentAutomationLookup;
@@ -276,6 +289,37 @@ export function queueScriptingMethods(resolve: DocumentAutomationResolver): Reco
     },
     resume: (args, ctx) => {
       resolve(ctx).automation.resumeQueue(queueId(args));
+      return null;
+    },
+    /**
+     * Registered by the document's load script: these queues' results are kept as they finish (their calls run one after
+     * another without waiting on any script), and once all of them are drained, the handler runs once, given how many
+     * there are, with every one of them in galaxy.queue_results to process in SQL. The handler runs in one transaction
+     * (it doesn't begin or commit its own): its writes, and the results being done with, are kept together, or neither is.
+     */
+    on_drained: (args, ctx) => {
+      const lookup = resolve(ctx);
+      const handler = required(scriptFunction(args.handler), 'on_drained needs a handler function.');
+      const queueIds = Array.isArray(args.queueIds) ? args.queueIds.map(String) : [];
+      if (!queueIds.length) throw new WebAutomationError('invalid_request', 'on_drained needs "queueIds": the queues whose results it processes together.');
+      lookup.automation.onQueuesDrained(queueIds, async (results) => {
+        const staging = await lookup.stageQueueResults();
+        const byQueue: Record<string, number> = {};
+        for (const result of results) byQueue[result.queueId] = (byQueue[result.queueId] ?? 0) + 1;
+        let processed = false;
+        const ran = await lookup.automation.callScript(() => {
+          try {
+            staging.load(results);
+            handler({ count: results.length, byQueue } as unknown as Record<string, unknown>);
+            staging.commit();
+            processed = true;
+          } catch (error) {
+            staging.rollback();
+            throw error;
+          }
+        });
+        return ran && processed;
+      });
       return null;
     },
     /** Registered by the document's load script: told as each entry's call starts, with its key. */

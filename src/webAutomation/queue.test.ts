@@ -9,6 +9,7 @@ function createQueue(clock: VirtualClock, concurrency: number) {
   const queue = new DurableQueue({
     slots: new Semaphore(() => 8),
     network: { ready: async () => undefined },
+    spool: async () => undefined,
     id: 'test',
     config: { ...DEFAULT_QUEUE_CONFIG, concurrency, minIntervalMs: 1_000, jitterMs: 0 },
     clock,
@@ -41,6 +42,7 @@ describe('DurableQueue', () => {
       const queue = new DurableQueue({
         slots,
         network: { ready: async () => undefined },
+        spool: async () => undefined,
         id,
         config: { ...DEFAULT_QUEUE_CONFIG, concurrency: 1, minIntervalMs: 0, jitterMs: 0 },
         clock,
@@ -140,6 +142,7 @@ describe('DurableQueue', () => {
     const queue = new DurableQueue({
       slots: new Semaphore(() => 8),
       network: { ready: async () => undefined },
+      spool: async () => undefined,
       id: 'details',
       config: { ...DEFAULT_QUEUE_CONFIG, concurrency: 1, minIntervalMs: 200, jitterMs: 0 },
       clock,
@@ -168,6 +171,7 @@ describe('DurableQueue', () => {
     const queue = new DurableQueue({
       slots: new Semaphore(() => 8),
       network: { ready: async () => undefined },
+      spool: async () => undefined,
       id: 'evaluate',
       config: { ...DEFAULT_QUEUE_CONFIG, concurrency: 1, minIntervalMs: 1_000, jitterMs: 0 },
       clock,
@@ -212,6 +216,7 @@ describe('DurableQueue', () => {
       const queue = new DurableQueue({
         slots: new Semaphore(() => 8),
         network: { ready: async () => undefined },
+        spool: async () => undefined,
         id: 'evaluate',
         // 429 is one the queue retries itself; 418 is not.
         config: { ...DEFAULT_QUEUE_CONFIG, concurrency: 1, jitterMs: 0 },
@@ -228,5 +233,102 @@ describe('DurableQueue', () => {
       expect(queue.getState().entries[0].status, action).toBe(expected);
       queue.detach();
     }
+  });
+
+  it('collecting, keeps each result in the spool without waiting on any script, and has work until its script takes them', async () => {
+    const clock = new VirtualClock();
+    const kept = new Map<string, unknown>();
+    let ids = 0;
+    let told = 0;
+    const queue = new DurableQueue({
+      slots: new Semaphore(() => 1),
+      network: { ready: async () => undefined },
+      spool: async (idempotencyKey, result) => {
+        kept.set(idempotencyKey, result);
+      },
+      id: 'chains',
+      config: { ...DEFAULT_QUEUE_CONFIG, concurrency: 1, minIntervalMs: 0, jitterMs: 0 },
+      clock,
+      random: () => 0,
+      emit: () => undefined,
+      createId: () => `id-${++ids}`,
+      target: async (input) => {
+        if (input === 'bad') throw new WebAutomationError('http_error', 'Not found.', 404);
+        await clock.sleep(10);
+        return { body: input };
+      },
+    });
+    queue.collect(() => {
+      told += 1;
+    });
+    for (const key of ['a', 'b', 'bad']) queue.enqueue(key, key);
+    await runUntilIdle(clock, queue);
+
+    // All three ran, one after another, with no script between: the done ones in the spool, not on their entries.
+    expect([...kept.entries()]).toEqual([['id-1', { body: 'a' }], ['id-2', { body: 'b' }]]);
+    expect(queue.unhandled().map((entry) => [entry.key, entry.status, entry.spooled ?? false, entry.result])).toEqual([['a', 'done', true, null], ['b', 'done', true, null], ['bad', 'failed', false, null]]);
+    expect(told).toBeGreaterThanOrEqual(4);
+    expect(queue.hasWork()).toBe(true);
+
+    // Its script took them: done with, and no work left.
+    queue.handled(['id-1', 'id-2', 'id-3']);
+    expect(queue.unhandled()).toEqual([]);
+    expect(queue.hasWork()).toBe(false);
+  });
+
+  it('collecting and paused, holds its results for the user rather than as work', async () => {
+    const clock = new VirtualClock();
+    const queue = new DurableQueue({
+      slots: new Semaphore(() => 1),
+      network: { ready: async () => undefined },
+      spool: async () => undefined,
+      id: 'chains',
+      config: { ...DEFAULT_QUEUE_CONFIG, concurrency: 1, minIntervalMs: 0, jitterMs: 0 },
+      clock,
+      random: () => 0,
+      emit: () => undefined,
+      createId: () => 'id-1',
+      target: async (input) => input,
+    });
+    queue.collect(() => undefined);
+    queue.enqueue('a', 'a');
+    await runUntilIdle(clock, queue);
+    expect(queue.hasWork()).toBe(true);
+    queue.pause('spool', 'A fetched result is missing.');
+    expect(queue.hasWork()).toBe(false);
+  });
+
+  it('paces each call by its settings as they are now, so an edit to its block applies at once', async () => {
+    const clock = new VirtualClock();
+    let settings = { ...DEFAULT_QUEUE_CONFIG, concurrency: 1, minIntervalMs: 10_000, jitterMs: 0 };
+    const started: number[] = [];
+    let ids = 0;
+    const queue = new DurableQueue({
+      slots: new Semaphore(() => 1),
+      network: { ready: async () => undefined },
+      spool: async () => undefined,
+      id: 'chains',
+      config: settings,
+      settings: () => settings,
+      clock,
+      random: () => 0,
+      emit: () => undefined,
+      createId: () => `id-${++ids}`,
+      target: async (input) => {
+        started.push(clock.now());
+        return input;
+      },
+    });
+    queue.onResult(() => undefined);
+    for (const key of ['a', 'b']) queue.enqueue(key, key);
+    await runUntilIdle(clock, queue);
+    expect(started[1] - started[0]).toBe(10_000);
+
+    // Edited to no gap (a gap already being waited out finishes first): the next calls go one after another.
+    settings = { ...settings, minIntervalMs: 0 };
+    await clock.advance(10_000);
+    for (const key of ['c', 'd']) queue.enqueue(key, key);
+    await runUntilIdle(clock, queue);
+    expect(started[3] - started[2]).toBe(0);
   });
 });

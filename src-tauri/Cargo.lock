@@ -1814,7 +1814,7 @@ checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
 name = "hvy-galaxy"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "aes-gcm",
  "arboard",
@@ -1844,6 +1844,7 @@ dependencies = [
  "thiserror 2.0.18",
  "webview2-com",
  "windows-core 0.62.2",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

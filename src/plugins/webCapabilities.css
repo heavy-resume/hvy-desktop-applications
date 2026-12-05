@@ -73,8 +73,22 @@
   border-radius: 0.45rem;
 }
 
+/* A web plugin's problem, most often something to do (choose a profile, sign in): boxed in the theme's warning set, whose
+   box, border, and text every palette keeps readable together. */
 .hvy-web-error {
-  color: var(--hvy-danger, #a12622);
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0.4rem 0.65rem;
+  border: 1px solid var(--hvy-warning-border, #e7c56f);
+  border-radius: 6px;
+  background: var(--hvy-warning-bg, #fff7d6);
+  color: var(--hvy-warning-text, #6f4d00);
+}
+
+/* A dialog keeps its error line from the start, empty until a problem fills it: no box until then. */
+.hvy-web-error:empty {
+  display: none;
 }
 
 .hvy-web-empty {

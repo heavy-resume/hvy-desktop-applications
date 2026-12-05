@@ -575,15 +575,15 @@
 }
 
 .danger-button {
-  border-color: var(--hvy-danger, #8c291d);
-  background: var(--hvy-danger, #8c291d);
-  color: var(--hvy-button-text, #ffffff);
+  border-color: var(--hvy-danger-button-bg, var(--hvy-danger, #8c291d));
+  background: var(--hvy-danger-button-bg, var(--hvy-danger, #8c291d));
+  color: var(--hvy-danger-button-text, var(--hvy-button-text, #ffffff));
 }
 
 .danger-button:hover,
 .danger-button:focus-visible {
-  background: color-mix(in srgb, var(--hvy-danger, #8c291d) 86%, var(--hvy-surface, #ffffff) 14%);
-  color: var(--hvy-button-hover-text, var(--hvy-button-text, #ffffff));
+  background: color-mix(in srgb, var(--hvy-danger-button-bg, var(--hvy-danger, #8c291d)) 86%, var(--hvy-surface, #ffffff) 14%);
+  color: var(--hvy-danger-button-text, var(--hvy-button-hover-text, var(--hvy-button-text, #ffffff)));
 }
 
 .dialog h2 {
@@ -1347,6 +1347,12 @@
   color: var(--hvy-danger, #b3261e);
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+
+/* A failed entry's Dismiss, after its error. */
+.background-activity-dismiss {
+  margin-left: 0.5rem;
+  vertical-align: middle;
 }
 
 .background-activity-failure-key {

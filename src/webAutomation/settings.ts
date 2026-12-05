@@ -12,7 +12,15 @@ export interface AutomationSettings {
   authorizations: CapabilityAuthorizations<string>;
   /** `${origin}\0${profileId}` → account summary. */
   accounts: Record<string, AccountSummary>;
+  /** Origin → the page its API calls are made from (webApi.ts, ApiTransport), as found. */
+  apiPages: WebApiPages;
 }
+
+/**
+ * The page each site's API calls are made from, by its origin: a page of the site with no scripts of its own (its
+ * favicon, its robots.txt, `quiet`), checked again each time it is loaded; or, with none, the page its capability names.
+ */
+export type WebApiPages = Record<string, { url: string; quiet: boolean }>;
 
 export interface AutomationSettingsStore {
   get(): AutomationSettings;
@@ -20,7 +28,7 @@ export interface AutomationSettingsStore {
 }
 
 export function emptyAutomationSettings(): AutomationSettings {
-  return { authorizations: {}, accounts: {} };
+  return { authorizations: {}, accounts: {}, apiPages: {} };
 }
 
 export function createMemorySettingsStore(initial: AutomationSettings = emptyAutomationSettings()): AutomationSettingsStore {
@@ -31,6 +39,18 @@ export function createMemorySettingsStore(initial: AutomationSettings = emptyAut
       value = change(value);
     },
   };
+}
+
+/** The stored pages, each on its own origin, dropping malformed entries. */
+export function normalizeWebApiPages(value: unknown): WebApiPages {
+  return Object.fromEntries(Object.entries(isRecord(value) ? value : {}).flatMap(([origin, raw]) => {
+    if (!isRecord(raw) || typeof raw.url !== 'string' || typeof raw.quiet !== 'boolean') return [];
+    try {
+      return new URL(raw.url).origin === origin ? [[origin, { url: raw.url, quiet: raw.quiet }]] : [];
+    } catch {
+      return [];
+    }
+  }));
 }
 
 export function accountKey(origin: string, profileId: string): string {
@@ -75,6 +95,7 @@ export function normalizeAutomationSettings(value: unknown): AutomationSettings 
   return {
     authorizations,
     accounts,
+    apiPages: normalizeWebApiPages(source.apiPages),
   };
 }
 

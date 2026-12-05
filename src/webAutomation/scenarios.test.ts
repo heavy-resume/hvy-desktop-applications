@@ -358,6 +358,28 @@ describe('mock integration: job search flow', () => {
     expect(flow!.item(acmeJob('eng-2'))?.fields.evaluation).toBe('ready');
   });
 
+  it('8b. service not allowed mid-queue: the queue pauses, and allowing it resumes it; one the user paused waits for Resume', async () => {
+    const boards = listingCollection([ACME]);
+    await signedInFlow(boards);
+    await flow!.collect(boards);
+    flow!.revokeService();
+
+    await flow!.evaluate([acmeJob('eng-1')]);
+    expect(flow!.automation.getState().queues[EVALUATE_QUEUE]).toMatchObject({ paused: true, pauseReason: 'not_authorized' });
+    expect(flow!.item(acmeJob('eng-1'))?.fields.evaluation).toBeUndefined();
+
+    flow!.approve();
+    await flow!.settle();
+    expect(flow!.print()).toContain(`${EVALUATE_QUEUE}: analysis allowed, resuming`);
+    expect(flow!.item(acmeJob('eng-1'))?.fields.evaluation).toBe('ready');
+
+    // Paused by the user: allowing the service again leaves it paused.
+    flow!.automation.pauseQueue(EVALUATE_QUEUE);
+    flow!.approve();
+    await flow!.settle();
+    expect(flow!.automation.getState().queues[EVALUATE_QUEUE]).toMatchObject({ paused: true, pauseReason: 'paused' });
+  });
+
   it('9. reload: queued work persists and nothing runs until Resume', async () => {
     const boards = listingCollection([ACME]);
     await signedInFlow(boards);
@@ -1128,6 +1150,30 @@ describe('mock integration: job search flow', () => {
     // The endpoint refuses unknown inputs, so a completed call also shows the context was not sent.
     expect(results).toMatchObject([{ key: job.key, status: 'done', context: { polls: 2 } }]);
     expect(started).toEqual([job.key]);
+  });
+
+  it('32b. a load script that collects results (on_drained) is given them together, once the queue is drained, and only once', async () => {
+    // The document's load script registers on_drained for the evaluate queue, as a real one would, in place of the
+    // flow's stand-in on_result.
+    flow = createMockFlow({ document: { load: () => undefined } });
+    const boards = listingCollection([ACME]);
+    flow.bindProfiles(boards);
+    flow.approve();
+    await flow.signIn();
+    await flow.completeLogin();
+    await flow.collect(boards);
+    const rounds: string[][] = [];
+    flow.automation.onQueuesDrained([EVALUATE_QUEUE], async (results) => {
+      rounds.push(results.map((result) => `${result.key} ${result.status}`));
+      return true;
+    });
+    const jobs = [acmeJob('eng-1'), acmeJob('eng-2')].map((url) => flow!.item(url)!);
+    for (const job of jobs) flow.automation.enqueue(EVALUATE_QUEUE, job.key, flow.api.createInput(job));
+
+    await flow.settle();
+    expect(rounds).toEqual([jobs.map((job) => `${job.key} done`)]);
+    // Taken: none is handed over again.
+    expect(flow.listQueue(EVALUATE_QUEUE).every((entry) => entry.delivered)).toBe(true);
   });
 
   it('30. quitting without saving: the queue comes back as of the last save, which keeps no delivered results', async () => {

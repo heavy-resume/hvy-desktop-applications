@@ -1,7 +1,9 @@
 import type { VisualDocument } from '../../heavy-file-format/src/types';
-import { closeCurrentDocument, documentSessions, rerender, saveCurrentDocument, selectDocumentTab } from './main';
+import { awakeNow, startAwakeClock } from './awakeClock';
+import { setKeepAwake } from './backend';
+import { checkpointDocument, closeCurrentDocument, documentSessions, rerender, saveCurrentDocument, selectDocumentTab } from './main';
 import { runtimeDocumentById, type FileKey, type RuntimeDocument } from './runtimeDocuments';
-import { state } from './state';
+import { state, type ScheduledJobRun } from './state';
 import { trace } from './traceLog';
 import { behindScreenCover } from './ui/screenCover';
 import { documentAutomationFor } from './webAutomation/app';
@@ -16,14 +18,20 @@ import { scheduledDocuments, scheduledJobKey, setScheduledJobRunner, updateSched
  * document is opened as a tab (or switched to), its script runs there, and Galaxy goes back to the tab the user was on.
  * That is the job's turn: what the script started is the document's. The tab is left marked busy until no background
  * work is left of that; a tab the job opened is then saved and closed, unless the user took it over.
+ * The computer is kept from idle sleep from a job's start until its tab is let go (closed, or left with a problem).
  */
 
 /** How often what is due is looked at. */
 const TICK_MS = 60_000;
 /** How often a running job's document is looked at, for being done or taken over. */
 const WATCH_MS = 15_000;
-/** A job's document whose background work never ends is marked with a problem after this long, and left as it is. */
-const NEVER_IDLE_MS = 4 * 60 * 60_000;
+/**
+ * A job's document whose background work never ends is marked with a problem after this long awake (awakeClock.ts:
+ * time the computer slept, or Galaxy was suspended, doesn't count), and left as it is.
+ */
+const NEVER_IDLE_MS = 60 * 60_000;
+/** While a job's work runs, its tab is written to its file (a checkpoint) about this often, in time awake. */
+const CHECKPOINT_AWAKE_MS = 60_000;
 
 /** When the user last typed, clicked, or scrolled in Galaxy. */
 let lastInputAt = Date.now();
@@ -63,7 +71,10 @@ let switching = false;
 
 /** Starts the timer, and listens for the user's input to know when they are idle. */
 export function startScheduledJobs(): void {
+  startAwakeClock();
   setScheduledJobRunner(runNow);
+  // No job is running yet: a keep-awake held from before the page reloaded is let go.
+  void setKeepAwake(false);
   const input = () => {
     lastInputAt = Date.now();
   };
@@ -167,13 +178,20 @@ async function switchTo(path: string): Promise<void> {
   }
 }
 
-function setBusy(file: RuntimeDocument, busy: { job: string; problem?: string } | null): void {
+function setBusy(file: RuntimeDocument, busy: ScheduledJobRun | null): void {
+  const wasAwake = keepsAwake();
   if (busy) state.scheduledJobRuns = { ...state.scheduledJobRuns, [file.documentId]: busy };
   else {
     const { [file.documentId]: _done, ...rest } = state.scheduledJobRuns;
     state.scheduledJobRuns = rest;
   }
+  if (keepsAwake() !== wasAwake) void setKeepAwake(keepsAwake());
   rerender({ preserveMountedDocument: true });
+}
+
+/** A job running, until its tab is let go. */
+function keepsAwake(): boolean {
+  return Object.values(state.scheduledJobRuns).some((run) => !run.problem);
 }
 
 /**
@@ -268,6 +286,8 @@ async function watchUntilDone(
   automation: NonNullable<ReturnType<typeof documentAutomationFor>>,
 ): Promise<void> {
   let takenOver = false;
+  const awakeAtStart = awakeNow();
+  let checkpointedAt = awakeAtStart;
   const end = (problem?: string) => {
     automation.setUnattended(false);
     setBusy(file, problem ? { job: jobName, problem } : null);
@@ -287,9 +307,19 @@ async function watchUntilDone(
     const busy = automation.automation.isBusy();
     trace('scheduledJobs:watch', { file: file.path, job: jobName, busy, ...backgroundWork(automation) });
     if (busy) {
-      if (Date.now() - startedAt >= NEVER_IDLE_MS) {
+      if (awakeNow() - awakeAtStart >= NEVER_IDLE_MS) {
         end('what it started didn’t finish');
         return;
+      }
+      // What its work did so far, written to its file each minute awake, so Galaxy stopping (a crash, a reload) loses at
+      // most that: in the tab the job opened, not one the user took over.
+      if (openedByJob && !takenOver && awakeNow() - checkpointedAt >= CHECKPOINT_AWAKE_MS) {
+        checkpointedAt = awakeNow();
+        try {
+          trace('scheduledJobs:checkpoint', { file: file.path, job: jobName, wrote: await checkpointDocument(versionId) });
+        } catch (error) {
+          trace('scheduledJobs:checkpoint', { file: file.path, job: jobName, error: error instanceof Error ? error.message : String(error) });
+        }
       }
       continue;
     }
@@ -297,10 +327,8 @@ async function watchUntilDone(
       end();
       return;
     }
-    // Saved and closed as the user would, with Save and Close, only while they aren't using Galaxy, and not while Galaxy
-    // is switching tabs for another job.
-    const scheduled = scheduledDocuments()[file.documentId];
-    if (!userIdleFor((scheduled?.idleMinutes ?? 5) * 60_000)) continue;
+    // Saved and closed as the user would, with Save and Close, as soon as it is done, not while Galaxy is switching tabs
+    // for another job.
     const release = tryLock();
     if (!release) continue;
     try {

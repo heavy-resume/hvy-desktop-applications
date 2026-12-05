@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, Menu, dialog, ipcMain, shell, clipboard, session, safeStorage } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, dialog, ipcMain, shell, clipboard, session, safeStorage, powerSaveBlocker } = require('electron');
 const { execFile, spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -736,6 +736,8 @@ async function handleCommand(command, args) {
     case 'delete_encrypted_folder_document': return deleteEncryptedFolderDocument(args.request);
     case 'delete_encrypted_folder_child': return deleteEncryptedFolderChild(args.request);
     case 'reveal_document_file': return revealDocumentFile(args.path);
+    case 'set_keep_awake': return setKeepAwake(args.on);
+    case 'append_trace_line': return appendTraceLine(args.line);
     case 'open_document_file': return openDocumentFile(args.path);
     case 'rename_document_file': return renameDocumentFile(args.path, args.name);
     case 'archive_document_file': return archiveDocumentFile(args.path);
@@ -2530,6 +2532,29 @@ function deleteEncryptedFolderChild(request) {
   return loadWorkspaceFromPath(workspacePath);
 }
 
+// Diagnostics: one line of the page's trace (src/traceLog.ts), appended to trace.log in the app's log folder as it comes,
+// as the Tauri app's append_trace_line does. The file starts over past 50 MB. Development only: a packaged app writes
+// nothing, as the trace holds pieces of documents' text.
+function appendTraceLine(line) {
+  if (app.isPackaged) return;
+  const directory = app.getPath('logs');
+  fs.mkdirSync(directory, { recursive: true });
+  const file = path.join(directory, 'trace.log');
+  if (fs.existsSync(file) && fs.statSync(file).size > 50 * 1024 * 1024) fs.rmSync(file);
+  fs.appendFileSync(file, `${line}\n`);
+}
+
+// Keeping the computer from idle sleep while a scheduled job is running (scheduledJobs.ts); the display may still sleep.
+let keepAwakeBlocker = null;
+
+function setKeepAwake(on) {
+  if (on && keepAwakeBlocker === null) keepAwakeBlocker = powerSaveBlocker.start('prevent-app-suspension');
+  else if (!on && keepAwakeBlocker !== null) {
+    powerSaveBlocker.stop(keepAwakeBlocker);
+    keepAwakeBlocker = null;
+  }
+}
+
 async function revealDocumentFile(filePath) {
   await shell.showItemInFolder(filePath);
   return null;
@@ -3698,6 +3723,8 @@ function defaultAppSettings() {
     webCapabilityAuthorizations: {},
     integrationWebMcpApprovals: {},
     webServiceApprovals: {},
+    // Validated by the renderer's normalizeWebApiPages.
+    webApiPages: {},
     // Validated by the renderer's normalizeCollectionWorkerLimits.
     webCollectionLimits: { perSite: 2, total: 4, apiCalls: 4, queueJobs: 2 },
     // Validated by the renderer's normalizeScheduledDocuments.
@@ -3726,6 +3753,10 @@ function normalizeAppSettings(settings) {
     // Validated by the renderer's normalizeCapabilityAuthorizations; kept as stored here, like Tauri does.
     webServiceApprovals: settings?.webServiceApprovals && typeof settings.webServiceApprovals === 'object' && !Array.isArray(settings.webServiceApprovals)
       ? settings.webServiceApprovals
+      : {},
+    // Validated by the renderer's normalizeWebApiPages; kept as stored here, like Tauri does.
+    webApiPages: settings?.webApiPages && typeof settings.webApiPages === 'object' && !Array.isArray(settings.webApiPages)
+      ? settings.webApiPages
       : {},
   };
 }

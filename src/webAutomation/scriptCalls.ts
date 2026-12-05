@@ -36,6 +36,9 @@ export class ScriptCalls {
   private lastEndedAt = Number.NEGATIVE_INFINITY;
   private draining = false;
   private closed = false;
+  /** Holds (`hold`): while any is kept, no call starts. */
+  private holds = 0;
+  private held: Array<() => void> = [];
 
   constructor(private readonly clock: Clock) {}
 
@@ -48,6 +51,21 @@ export class ScriptCalls {
     const ran = new Promise<boolean>((settle) => this.waiting.push({ run, settle }));
     void this.drain();
     return ran;
+  }
+
+  /**
+   * No call starts until the hold is let go (a checkpoint writing the document: what it writes is between calls, never
+   * halfway through one's writes). Calls are synchronous, so none is running when this is called.
+   */
+  hold(): () => void {
+    this.holds += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.holds -= 1;
+      if (this.holds === 0) for (const resume of this.held.splice(0)) resume();
+    };
   }
 
   /** Calls waiting their turn. */
@@ -76,6 +94,10 @@ export class ScriptCalls {
     this.draining = true;
     try {
       while (this.waiting.length) {
+        if (this.holds > 0) {
+          await new Promise<void>((resume) => this.held.push(resume));
+          continue;
+        }
         const delay = this.delay(this.clock.now());
         if (delay > 0) {
           await this.clock.sleep(delay);

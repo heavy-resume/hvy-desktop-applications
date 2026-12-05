@@ -1169,6 +1169,7 @@
             web_capability_authorizations: std::collections::BTreeMap::new(),
             integration_web_mcp_approvals: std::collections::BTreeMap::new(),
             web_service_approvals: std::collections::BTreeMap::new(),
+            web_api_pages: std::collections::BTreeMap::new(),
             web_collection_limits: serde_json::Value::Null,
             scheduled_documents: serde_json::Value::Null,
             scheduled_jobs_at_once: serde_json::Value::Null,

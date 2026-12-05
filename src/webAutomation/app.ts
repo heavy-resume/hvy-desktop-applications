@@ -1,4 +1,5 @@
 import { getActiveStateRuntime, getRefreshReaderBlock, getRenderApp, runWithStateRuntime } from '../../../heavy-file-format/src/state';
+import { indexedQueueSpool } from '../queueSpoolStore';
 import { runPluginDocumentHooks } from '../../../heavy-file-format/src/plugins/hooks';
 import type { VisualDocument } from '../../../heavy-file-format/src/types';
 import { openExternalUrl, saveAppSettings, type AppSettings } from '../backend';
@@ -8,6 +9,9 @@ import { trace } from '../traceLog';
 import { systemClock } from './clock';
 import { setDocumentAutomationOpener, openDocumentAutomation, WEB_AUTOMATION_PLUGINS, type DocumentAutomation } from './documentAutomation';
 import { readWebAutomationBlocks } from './documentBlocks';
+import { visitBlocksInList } from '../../../heavy-file-format/src/block-traversal';
+import { getSectionId } from '../../../heavy-file-format/src/section-ops';
+import type { VisualBlock } from '../../../heavy-file-format/src/editor/types';
 import { withoutScheduledDocument, withScheduleBlock } from './scheduleSettings';
 import { scheduledDocuments, updateScheduledDocuments } from './scheduleStore';
 import type { CollectionDefinition, CollectionRunState } from './collection';
@@ -47,12 +51,13 @@ const settings: AutomationSettingsStore = {
   get: (): AutomationSettings => ({
     authorizations: state.appSettings.webServiceApprovals,
     accounts,
+    apiPages: state.appSettings.webApiPages,
   }),
   update: (change) => {
     const next = change(settings.get());
     accounts = next.accounts;
     // Keyed by the documents' automation keys, which are their file references.
-    state.appSettings = { ...state.appSettings, webServiceApprovals: next.authorizations as AppSettings['webServiceApprovals'] };
+    state.appSettings = { ...state.appSettings, webServiceApprovals: next.authorizations as AppSettings['webServiceApprovals'], webApiPages: next.apiPages };
     void saveAppSettings(state.appSettings).then((saved) => {
       state.appSettings = saved;
     });
@@ -100,6 +105,8 @@ function appRuntime(): WebAutomationRuntime {
   });
   recentEvents.length = 0;
   runtime.events.subscribe((event) => {
+    // In the trace too, with when each happened: how long each queue call and API request took (paths only, no queries).
+    trace(`automation:${event.source}`, event.message);
     recentEvents.push(event);
     if (recentEvents.length > RECENT_EVENT_LIMIT) recentEvents.splice(0, recentEvents.length - RECENT_EVENT_LIMIT);
   });
@@ -202,6 +209,8 @@ const openDocumentAutomationLookup = (rawDocument: object) => {
     onScriptRan: () => markChanged(document),
     openInBrowser: openExternalUrl,
     scheduled: () => scheduledDocuments()[automationKey(documentPaths.get(document)) as FileKey] ?? null,
+    // Collected queue results, kept on this computer until processed and saved: an encrypted document's with its key.
+    spool: indexedQueueSpool(() => automationKey(documentPaths.get(document)), () => document.encryption),
   });
   openedByDocument.set(document, opened);
   opened.automation.onBusyChange((busy) => {
@@ -258,6 +267,16 @@ export function hasBackgroundWork(document: object): boolean {
 export function saveWebAutomationQueues(document: object): void {
   openedByDocument.get(document)?.saveQueues();
   syncScheduledDocument(document as VisualDocument, documentPaths.get(document));
+}
+
+/** Holds the calls into a document's scripts until let go (a checkpoint writing it); nothing to hold without its automation. */
+export function holdDocumentScripts(document: object): () => void {
+  return openedByDocument.get(document)?.automation.holdScriptCalls() ?? (() => undefined);
+}
+
+/** Document saved (its file written): its queues' spool lets go of the results processed before the save. */
+export function webAutomationDocumentSaved(document: object): void {
+  openedByDocument.get(document)?.saved();
 }
 
 /**
@@ -329,6 +348,36 @@ export interface BackgroundQueueSummary {
   /** What the service said, when its response paused the queue. */
   pauseMessage: string | null;
   awaitingResume: boolean;
+  /**
+   * Paused until the user signs in, allows the service, or chooses a profile: where in the document they do it (the
+   * service's web API block, else the queue's own), as the document can navigate to it. Null otherwise.
+   */
+  goTo: string | null;
+}
+
+// Paused for something the user does in the document's service block: sign in, allow it, or choose a profile.
+const SETUP_PAUSES = new Set(['not_authenticated', 'not_authorized', 'no_profile']);
+
+/** Where the document navigates to a block: its id, or else the id of the section it is in. */
+function navigationTarget(document: VisualDocument, block: VisualBlock): string | null {
+  if (block.schema.id) return block.schema.id;
+  for (const section of document.sections) {
+    let found = false;
+    visitBlocksInList(section.blocks, (candidate) => {
+      if (candidate === block) found = true;
+    });
+    if (found) return getSectionId(section);
+  }
+  return null;
+}
+
+/** The block a queue paused for the user's setup takes them to: the web API block it calls, else the queue's own. */
+export function setupTarget(document: VisualDocument, queueId: string): string | null {
+  const blocks = readWebAutomationBlocks(document);
+  const queue = blocks.queues.find(({ config }) => config.queueId === queueId);
+  const service = blocks.webApis.find(({ config }) => config.capabilityId === queue?.config.target.args.capabilityId);
+  const block = service?.block ?? queue?.block;
+  return block ? navigationTarget(document, block) : null;
 }
 
 export interface BackgroundRunSummary {
@@ -393,6 +442,7 @@ export function backgroundActivity(): BackgroundActivity {
         pauseReason: queue.pauseReason,
         pauseMessage: queue.pauseMessage ?? null,
         awaitingResume: queue.awaitingResume,
+        goTo: queue.paused && SETUP_PAUSES.has(queue.pauseReason ?? '') ? setupTarget(document as VisualDocument, queueId) : null,
       };
     }).filter((queue) => queue.queued + queue.running + queue.retrying + queue.failed > 0);
     if (runs.length || queues.length) documents.push({ path, runs, queues });
@@ -450,6 +500,26 @@ export function pauseAllBackgroundQueues(): void {
 // UI: Background activity, a queue's "Stop", and "Stop all", which stops every collection run too.
 export function stopBackgroundQueue(path: string, queueId: string): void {
   openDocumentAt(path)?.automation.stopQueue(queueId);
+}
+
+// UI: Background activity, a failed entry's "Dismiss": it's let go, as the queue reader's Dismiss does.
+export function dismissBackgroundFailure(path: string, queueId: string, key: string): void {
+  openDocumentAt(path)?.automation.cancelQueueEntry(queueId, key);
+}
+
+/**
+ * A file archived: its documents' automation is closed, whether or not a copy of it is still held, so its queues and
+ * runs leave Background activity. It isn't a document the user works with now (its scheduled jobs stop too). Its queues
+ * are kept, detached, as when its tab closes: what they hold waits for it to be opened again.
+ */
+export function releaseArchivedWebAutomation(path: string): void {
+  for (const [document, file] of [...documentPaths]) {
+    if ((file?.path ?? '') !== path) continue;
+    openedByDocument.get(document)?.close();
+    openedByDocument.delete(document);
+    documentPaths.delete(document);
+    if (automationKey(file)) runtime?.forgetDocument(automationKey(file));
+  }
 }
 
 export function stopAllBackgroundWork(): void {

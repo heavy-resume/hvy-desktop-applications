@@ -427,6 +427,7 @@ fn normalize_app_settings(settings: AppSettings) -> AppSettings {
             .collect(),
         integration_web_mcp_approvals: settings.integration_web_mcp_approvals,
         web_service_approvals: settings.web_service_approvals,
+        web_api_pages: settings.web_api_pages,
         web_collection_limits: settings.web_collection_limits,
         scheduled_documents: settings.scheduled_documents,
         scheduled_jobs_at_once: settings.scheduled_jobs_at_once,

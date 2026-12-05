@@ -5,7 +5,7 @@ import { backgroundActivityLabel, renderBackgroundActivityDialog, renderBackgrou
 
 const idle: BackgroundActivity = { workers: [], waitingJobs: [], documents: [], events: [] };
 
-const queue = { queueId: 'evaluate', queued: 0, running: 0, retrying: 0, failed: 0, failures: [], paused: false, pauseReason: null, pauseMessage: null, awaitingResume: false };
+const queue = { queueId: 'evaluate', queued: 0, running: 0, retrying: 0, failed: 0, failures: [], paused: false, pauseReason: null, pauseMessage: null, awaitingResume: false, goTo: null };
 
 describe('Background activity', () => {
   it('is hidden while nothing runs or waits, shows a word or two, and says in full what runs and what waits behind it', () => {
@@ -20,6 +20,18 @@ describe('Background activity', () => {
       ...idle,
       documents: [{ path: '/w/Search.hvy', runs: [], queues: [{ ...queue, queued: 3, paused: true, pauseReason: 'not_authenticated' }] }],
     })).toEqual({ short: '3 queued', full: 'Background: 3 queued (1 queue paused)' });
+  });
+
+  it('offers Go to for a queue paused until the user sets up its service, to where they do it', () => {
+    state.documentTabs = [];
+    state.backgroundActivityOpen = true;
+    const paused = { ...queue, queued: 2, paused: true, pauseReason: 'not_authorized' };
+    state.backgroundActivity = { ...idle, documents: [{ path: '/w/Search.hvy', runs: [], queues: [{ ...paused, goTo: 'heavy-resume' }] }] };
+    expect(renderBackgroundActivityDialog(state)).toContain('data-action="go-to-background-queue" data-path="/w/Search.hvy" data-target="heavy-resume">Go to');
+    // Paused by the user, nothing to set up: no Go to.
+    state.backgroundActivity = { ...idle, documents: [{ path: '/w/Search.hvy', runs: [], queues: [{ ...paused, pauseReason: 'paused' }] }] };
+    expect(renderBackgroundActivityDialog(state)).not.toContain('go-to-background-queue');
+    state.backgroundActivityOpen = false;
   });
 
   it('says a run held on a page that needs you needs you, and Working while other work goes on', () => {
@@ -66,7 +78,7 @@ describe('Background activity', () => {
     expect(renderBackgroundActivityIndicator(state)).toBe('');
   });
 
-  it('says why each queued call failed, and offers no Pause for a queue left with only failures', () => {
+  it('says why each queued call failed, with Dismiss, and offers no Pause for a queue left with only failures', () => {
     state.documentTabs = [];
     state.backgroundActivityOpen = true;
     state.backgroundActivity = {
@@ -76,6 +88,8 @@ describe('Background activity', () => {
     const html = renderBackgroundActivityDialog(state);
     expect(html).toContain('evaluate: 1 failed');
     expect(html).toContain('https://jobs.example/1</span> The job description is empty.');
+    // Each failure can be dismissed, by its queue and key.
+    expect(html).toContain('data-action="dismiss-background-failure" data-path="/w/Search.hvy" data-queue-id="evaluate" data-key="https://jobs.example/1">Dismiss');
     expect(html).not.toContain('pause-background-queue');
     // Pause all stays, so the Queues header keeps its height, with nothing to pause.
     expect(html).toContain('data-action="pause-all-background-queues" disabled');
