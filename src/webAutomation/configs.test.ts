@@ -121,6 +121,16 @@ describe('block configuration readers', () => {
     expect((parts.endpoints as Array<{ id: string; origin?: string }>).find((endpoint) => endpoint.id === 'cookie')?.origin).toBe('https://cookies.example.test');
   });
 
+  it('keeps an API page on the service\'s own site, empty keeps none, and refuses one elsewhere', () => {
+    const page = `${new URL(analysisServiceCapability.pageUrl).origin}/api/session`;
+    const read = readWebApiBlockConfig(rawWebApi({ apiPageUrl: page }));
+    if (!read.ok || !read.value.capability) throw new Error(read.ok ? 'No capability.' : read.errors.join(' '));
+    expect(read.value.capability.apiPageUrl).toBe(page);
+    const none = readWebApiBlockConfig(rawWebApi({}));
+    expect(none.ok && none.value.capability?.apiPageUrl).toBeUndefined();
+    expect(errorsOf(readWebApiBlockConfig(rawWebApi({ apiPageUrl: 'https://elsewhere.example.test/' })))).toEqual(['The API page must be on the page origin.']);
+  });
+
   it('refuses an endpoint on a site that isn\'t one of the call origins, and a call origin that isn\'t HTTPS', () => {
     const endpoints = [...structuredClone(analysisServiceCapability.endpoints), { id: 'cookie', name: 'Cookie', method: 'GET', origin: 'https://elsewhere.example.test', path: '/', inputSchema: { type: 'object', properties: {} } }];
     expect(errorsOf(readWebApiBlockConfig(rawWebApi({ endpoints })))).toEqual(['Endpoint "cookie" is on https://elsewhere.example.test, which isn\'t one of the block\'s call origins.']);

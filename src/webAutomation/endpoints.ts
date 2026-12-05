@@ -83,6 +83,9 @@ export function idempotencyKey(endpoint: ApiEndpointDefinition, input: Record<st
   return `hvy-${bytesToHex(sha256(new TextEncoder().encode(`${endpoint.id}\0${stableJson(source)}`))).slice(0, 32)}`;
 }
 
+/** What an endpoint call accepts in answer. */
+export const ACCEPT = 'application/json, text/plain, */*';
+
 /** Resolves an endpoint and its inputs into a request locked to the page origin. */
 export function resolveEndpointRequest(
   pageUrl: string,
@@ -117,7 +120,9 @@ export function resolveEndpointRequest(
   if (!hasBody && Object.keys(bodyInput).length) {
     throw new WebAutomationError('invalid_request', `Endpoint "${endpoint.id}" only accepts path inputs.`);
   }
-  const headers: Record<string, string> = { Accept: 'application/json' };
+  // JSON first, as browsers' and HTTP libraries' defaults ask, but not JSON alone: an endpoint that answers in plain text
+  // is refused otherwise (Yahoo's crumb: 406 Not Acceptable).
+  const headers: Record<string, string> = { Accept: ACCEPT };
   if (hasBody) headers['Content-Type'] = 'application/json';
   const key = options.idempotencyKey ?? idempotencyKey(endpoint, input);
   if (key && endpoint.idempotency) headers[endpoint.idempotency.header] = key;

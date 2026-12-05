@@ -576,6 +576,13 @@ function webApiEditor(ctx: HvyPluginContext): HvyPluginInstance {
     pageUrl.addEventListener('change', () => commit((draft) => {
       draft.pageUrl = pageUrl.value.trim();
     }));
+    // Empty: calls are made from a page of the site with no scripts of its own (webApi.ts, ApiTransport.arrive).
+    const apiPageUrl = textInput('apiPageUrl', String(config.apiPageUrl ?? ''));
+    apiPageUrl.type = 'url';
+    apiPageUrl.placeholder = 'A \'parking\' page to make API calls from.';
+    apiPageUrl.addEventListener('change', () => commit((draft) => {
+      draft.apiPageUrl = apiPageUrl.value.trim() || undefined;
+    }));
     const callOrigins = textArea('callOrigins', (Array.isArray(config.callOrigins) ? config.callOrigins.map(String) : []).join('\n'), 2);
     callOrigins.addEventListener('change', () => commit((draft) => {
       draft.callOrigins = lines(callOrigins.value).length ? lines(callOrigins.value) : undefined;
@@ -668,7 +675,8 @@ function webApiEditor(ctx: HvyPluginContext): HvyPluginInstance {
       ...offer,
       fieldset('Service',
         labelled('Name', name),
-        labelled('Page address', pageUrl, 'The service’s page that calls are made from.'),
+        labelled('Page address', pageUrl, 'The service’s page.'),
+        labelled('API page', apiPageUrl, 'The page on the service’s site that calls are made from. Empty, a page with no scripts of its own is found, such as its favicon. Set it for a site whose calls need one of its own pages, such as one they read a token from: calls to the other sites it calls are then made from their main page.'),
         labelled('Other sites it calls', callOrigins, 'One per line. An endpoint on one of these is called from that site, in your browser profile, with your sign-in there: such as a site that hands out the cookie the service wants.'),
         labelled('Other sites it reads from', readOrigins, 'One per line. Galaxy reads what the service points it to on these sites, without your sign-in and keeping nothing: such as a document the service stores elsewhere.')),
       fieldset('Endpoints', ...(endpoints.length ? [list] : [paragraph('No endpoints yet.', 'hvy-web-page-hint')]), actions(add)),

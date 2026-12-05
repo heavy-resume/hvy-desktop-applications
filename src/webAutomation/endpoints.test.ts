@@ -25,7 +25,7 @@ describe('endpoint requests', () => {
     expect(resolveEndpointRequest('https://app.example.test/home', report, { id: 'a/b?c' })).toEqual({
       url: 'https://app.example.test/api/reports/a%2Fb%3Fc',
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json, text/plain, */*' },
     });
     expect(() => resolveEndpointRequest('https://app.example.test', { ...report, path: '//evil.test/x' }, { id: '1' })).toThrow(/same-origin/);
     expect(() => resolveEndpointRequest('https://app.example.test', { ...report, path: 'https://evil.test/x' }, { id: '1' })).toThrow(/same-origin/);
@@ -35,7 +35,7 @@ describe('endpoint requests', () => {
     expect(() => resolveEndpointRequest('https://app.example.test', report, { id: '1', extra: true })).toThrow(/does not accept: extra/);
     expect(() => resolveEndpointRequest('https://app.example.test', report, {})).toThrow(/needs "id"/);
     const request = resolveEndpointRequest('https://app.example.test', create, { url: 'https://jobs.test/1', description: 'Build things.' });
-    expect(request.headers).toMatchObject({ Accept: 'application/json', 'Content-Type': 'application/json' });
+    expect(request.headers).toMatchObject({ Accept: 'application/json, text/plain, */*', 'Content-Type': 'application/json' });
     expect(JSON.parse(request.body!)).toEqual({ url: 'https://jobs.test/1', description: 'Build things.' });
   });
 

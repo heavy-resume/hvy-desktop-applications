@@ -33,7 +33,8 @@ export interface WebApiCapability {
   pageUrl: string;
   /**
    * Page the API worker parks on. Unset, Galaxy finds a page of the site with no scripts of its own (ApiTransport.arrive),
-   * or else uses pageUrl. Set it for a site whose calls need something only its own pages give (a token read from one).
+   * or else uses pageUrl. Set it for a site whose calls need one of its own pages (a token read from one): then every
+   * call is made from the site's own pages, those to its other call origins from their root page, as named.
    */
   apiPageUrl?: string;
   session?: SessionDefinition;
@@ -188,8 +189,9 @@ export class ApiTransport {
   call(capability: WebApiCapability, profileId: string, endpoint: ApiEndpointDefinition, input: Record<string, unknown>, options: CallOptions = {}): Promise<HostResponse> {
     // An endpoint on one of the block's call origins is called from that origin's root page, as the rest from the API page.
     const pageUrl = endpoint.origin ? `${endpoint.origin}/` : capability.apiPageUrl ?? capability.pageUrl;
-    // The page named for the calls is used as it is; otherwise a quiet page of the site is found first.
-    const findsPage = Boolean(endpoint.origin) || !capability.apiPageUrl;
+    // A capability naming its API page is called from the pages it names, on every origin; otherwise a quiet page of
+    // each site is found first.
+    const findsPage = !capability.apiPageUrl;
     const request = resolveEndpointRequest(pageUrl, endpoint, input, options);
     const origin = new URL(pageUrl).origin;
     // The call itself, so the same call made twice is told from two calls of one endpoint.
