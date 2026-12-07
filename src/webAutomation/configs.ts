@@ -1,6 +1,6 @@
 import type { CliItemStoreConfig, ItemFieldBinding } from './cliItemStore';
 import { readSiteSettings, RECORD_URL_FIELD, type CollectionDefinition, type CollectionField, type CollectionSite, type StartPage } from './collection';
-import { documentInputLinks, documentTextInputs, MAX_ENDPOINT_TIMEOUT_MS, type ApiEndpointDefinition } from './endpoints';
+import { documentInputLinks, documentTextInputs, isForbiddenHeader, MAX_ENDPOINT_TIMEOUT_MS, type ApiEndpointDefinition } from './endpoints';
 import { DEFAULT_QUEUE_CONFIG, type QueueConfig, type QueueEntry, type QueueEntryStatus, type QueueState } from './queue';
 import type { ServedDocumentDefinition } from './servedDocuments';
 import type { RecordSinkConfig } from './recordSink';
@@ -301,6 +301,17 @@ function readEndpoint(value: unknown, errors: string[]): ApiEndpointDefinition |
     if (fromInputs.some((name) => !properties.includes(name))) errors.push(`Endpoint "${label}" derives its idempotency key from undeclared inputs.`);
     idempotency = fromInputs.length ? { header, fromInputs } : { header };
   }
+  const headers: Record<string, string> = {};
+  if (value.headers !== undefined) {
+    if (!isRecord(value.headers)) errors.push(`Endpoint "${label}" headers must be names and their values.`);
+    for (const [name, headerValue] of Object.entries(isRecord(value.headers) ? value.headers : {})) {
+      if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(name)) errors.push(`Endpoint "${label}" has an invalid header name "${name}".`);
+      else if (isForbiddenHeader(name)) errors.push(`Endpoint "${label}" can't set ${name}: the browser sends its own.`);
+      else if (typeof headerValue !== 'string' || /[\r\n]/.test(headerValue)) errors.push(`Endpoint "${label}" header ${name} must be one line of text.`);
+      else if (idempotency && idempotency.header.toLowerCase() === name.toLowerCase()) errors.push(`Endpoint "${label}" header ${name} is its idempotency header.`);
+      else headers[name] = headerValue;
+    }
+  }
   const servesDocument = readServedDocument(value.servesDocument, label, properties, errors);
   const origin = text(value.origin) ? trustworthyUrl(value.origin) : null;
   if (text(value.origin) && !origin) errors.push(`Endpoint "${label}" origin must use HTTPS (or HTTP on a loopback host).`);
@@ -319,6 +330,7 @@ function readEndpoint(value: unknown, errors: string[]): ApiEndpointDefinition |
     path,
     inputSchema,
     ...(idempotency ? { idempotency } : {}),
+    ...(Object.keys(headers).length ? { headers } : {}),
     ...(servesDocument ? { servesDocument } : {}),
     ...(origin ? { origin: origin.origin } : {}),
     ...(text(value.errorMessagePointer) ? { errorMessagePointer: text(value.errorMessagePointer) } : {}),

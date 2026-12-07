@@ -39,6 +39,11 @@ describe('endpoint requests', () => {
     expect(JSON.parse(request.body!)).toEqual({ url: 'https://jobs.test/1', description: 'Build things.' });
   });
 
+  it('sends an endpoint\'s own headers, in place of Galaxy\'s of the same name whatever its case', () => {
+    const request = resolveEndpointRequest('https://app.example.test', { ...create, headers: { accept: 'text/plain', 'X-Client': 'galaxy' } }, { url: 'https://jobs.test/1' });
+    expect(request.headers).toEqual({ accept: 'text/plain', 'Content-Type': 'application/json', 'X-Client': 'galaxy', 'Idempotency-Key': expect.any(String) });
+  });
+
   it('derives a stable idempotency key from the declared inputs only', () => {
     const first = idempotencyKey(create, { url: 'https://jobs.test/1', description: 'v1' });
     expect(first).toBe(idempotencyKey(create, { url: 'https://jobs.test/1', description: 'v2' }));

@@ -21,6 +21,11 @@ export interface ApiEndpointDefinition {
   inputSchema: Record<string, unknown>;
   /** The header carrying a stable key: the caller's (a queue entry's), or derived from `fromInputs`. */
   idempotency?: { header: string; fromInputs?: string[] };
+  /**
+   * Headers sent with every call, by name, in place of Galaxy's own of that name (Accept; Content-Type on a call with a
+   * body). Not those the browser sets itself (FORBIDDEN_HEADERS), which a page's fetch can't send.
+   */
+  headers?: Record<string, string>;
   errorMessagePointer?: string;
   timeoutMs?: number;
   /** The response hands out an HVY document (see servedDocuments.ts). */
@@ -86,6 +91,21 @@ export function idempotencyKey(endpoint: ApiEndpointDefinition, input: Record<st
 /** What an endpoint call accepts in answer. */
 export const ACCEPT = 'application/json, text/plain, */*';
 
+/**
+ * Headers a page's fetch can't set (the Fetch standard's forbidden request headers, and its Proxy- and Sec- prefixes):
+ * the browser sends its own, so an endpoint naming one is refused rather than having it silently dropped.
+ */
+export const FORBIDDEN_HEADERS = new Set([
+  'accept-charset', 'accept-encoding', 'access-control-request-headers', 'access-control-request-method', 'connection',
+  'content-length', 'cookie', 'cookie2', 'date', 'dnt', 'expect', 'host', 'keep-alive', 'origin', 'referer',
+  'set-cookie', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'user-agent', 'via',
+]);
+
+export function isForbiddenHeader(name: string): boolean {
+  const lower = name.toLowerCase();
+  return FORBIDDEN_HEADERS.has(lower) || lower.startsWith('proxy-') || lower.startsWith('sec-');
+}
+
 /** Resolves an endpoint and its inputs into a request locked to the page origin. */
 export function resolveEndpointRequest(
   pageUrl: string,
@@ -124,6 +144,11 @@ export function resolveEndpointRequest(
   // is refused otherwise (Yahoo's crumb: 406 Not Acceptable).
   const headers: Record<string, string> = { Accept: ACCEPT };
   if (hasBody) headers['Content-Type'] = 'application/json';
+  // The endpoint's own, in place of Galaxy's of the same name, whatever its case.
+  for (const [name, value] of Object.entries(endpoint.headers ?? {})) {
+    for (const existing of Object.keys(headers)) if (existing.toLowerCase() === name.toLowerCase()) delete headers[existing];
+    headers[name] = value;
+  }
   const key = options.idempotencyKey ?? idempotencyKey(endpoint, input);
   if (key && endpoint.idempotency) headers[endpoint.idempotency.header] = key;
   return {

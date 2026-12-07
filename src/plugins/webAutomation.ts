@@ -325,7 +325,23 @@ const profileContextView: HvyPluginFactory = (ctx) => reader(ctx, (root, lookup)
 
 const ENDPOINT_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 /** An endpoint's fields the dialog edits on their own; the rest (idempotency, a served document, an error pointer) are JSON. */
-const ENDPOINT_FIELDS = ['id', 'name', 'description', 'method', 'origin', 'path', 'inputSchema', 'timeoutMs'];
+const ENDPOINT_FIELDS = ['id', 'name', 'description', 'method', 'origin', 'path', 'inputSchema', 'timeoutMs', 'headers'];
+
+/** An endpoint's headers as the dialog shows them: one "Name: value" a line. */
+function headerLines(headers: unknown): string {
+  return Object.entries(isObject(headers) ? headers : {}).map(([name, value]) => `${name}: ${String(value)}`).join('\n');
+}
+
+/** The dialog's header lines, read back: each "Name: value", split at its first colon; a line without one is a problem. */
+function readHeaderLines(text: string): { headers: Record<string, string> } | { error: string } {
+  const headers: Record<string, string> = {};
+  for (const line of lines(text)) {
+    const colon = line.indexOf(':');
+    if (colon <= 0) return { error: `Headers: "${line}" needs a name, a colon, and its value.` };
+    headers[line.slice(0, colon).trim()] = line.slice(colon + 1).trim();
+  }
+  return { headers };
+}
 
 /** A site's host, for choosing it ("fc.yahoo.com"), or '' for an address that doesn't read. */
 function siteHost(address: string): string {
@@ -699,6 +715,8 @@ function webApiEditor(ctx: HvyPluginContext): HvyPluginInstance {
       const timeout = secondsInput('timeout', endpoint?.timeoutMs, 60);
       timeout.min = '1';
       timeout.placeholder = '15 (default)';
+      const headerText = textArea('headers', headerLines(endpoint?.headers), 2);
+      headerText.placeholder = 'Accept: text/plain';
       const inputs = textArea('inputSchema', JSON.stringify(endpoint?.inputSchema ?? { type: 'object', properties: {} }, null, 2), 8);
       const rest = Object.fromEntries(Object.entries(endpoint ?? {}).filter(([key]) => !ENDPOINT_FIELDS.includes(key)));
       const more = textArea('more', Object.keys(rest).length ? JSON.stringify(rest, null, 2) : '', 6);
@@ -711,6 +729,7 @@ function webApiEditor(ctx: HvyPluginContext): HvyPluginInstance {
         ...(sites.length ? [labelled('Site', site)] : []),
         labelled('Path', path, sites.length ? 'On the site chosen. {name} takes the input of that name.' : 'On the page’s site. {name} takes the input of that name.'),
         labelled('Timeout (seconds)', timeout),
+        labelled('Headers', headerText, 'One per line, as Name: value. In place of Galaxy’s own of that name: Accept (application/json, text/plain, */*), and Content-Type (application/json) on a call with a body.'),
         labelled('Inputs (JSON Schema)', inputs, 'Its properties are the only inputs the endpoint accepts.'),
         labelled('More (JSON)', more, 'Idempotency, a served document, or an error message pointer.'),
       );
@@ -722,8 +741,9 @@ function webApiEditor(ctx: HvyPluginContext): HvyPluginInstance {
         event.preventDefault();
         const schema = jsonObject(inputs.value, 'Inputs');
         const extra = jsonObject(more.value, 'More');
-        if ('error' in schema || 'error' in extra) {
-          errors.textContent = ['error' in schema ? schema.error : '', 'error' in extra ? extra.error : ''].filter(Boolean).join(' ');
+        const sent = readHeaderLines(headerText.value);
+        if ('error' in schema || 'error' in extra || 'error' in sent) {
+          errors.textContent = ['error' in schema ? schema.error : '', 'error' in extra ? extra.error : '', 'error' in sent ? sent.error : ''].filter(Boolean).join(' ');
           return;
         }
         const previousId = endpoint ? String(endpoint.id ?? '') : null;
@@ -737,6 +757,7 @@ function webApiEditor(ctx: HvyPluginContext): HvyPluginInstance {
           path: path.value.trim(),
           inputSchema: schema.value,
           ...(timeout.value.trim() ? { timeoutMs: Number(timeout.value) * 1000 } : {}),
+          ...(Object.keys(sent.headers).length ? { headers: sent.headers } : {}),
         };
         const problems = commit((draft) => {
           const current = (Array.isArray(draft.endpoints) ? draft.endpoints : []) as unknown[];

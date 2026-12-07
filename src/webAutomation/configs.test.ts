@@ -121,6 +121,24 @@ describe('block configuration readers', () => {
     expect((parts.endpoints as Array<{ id: string; origin?: string }>).find((endpoint) => endpoint.id === 'cookie')?.origin).toBe('https://cookies.example.test');
   });
 
+  it('keeps an endpoint\'s headers, approved again when they change, and refuses those a page\'s fetch can\'t send', () => {
+    const withHeaders = (headers: unknown) => readWebApiBlockConfig(rawWebApi({ endpoints: structuredClone(analysisServiceCapability.endpoints).map((endpoint) => (endpoint.id === 'profile' ? { ...endpoint, headers } : endpoint)) }));
+    const read = withHeaders({ Accept: 'text/plain' });
+    if (!read.ok || !read.value.capability) throw new Error(read.ok ? 'No capability.' : read.errors.join(' '));
+    expect(read.value.capability.endpoints.find((endpoint) => endpoint.id === 'profile')?.headers).toEqual({ Accept: 'text/plain' });
+    // Approved as before without headers; with them, they're part of what's approved.
+    expect((webApiAuthorizationParts(analysisServiceCapability).endpoints as Array<Record<string, unknown>>).some((endpoint) => 'headers' in endpoint)).toBe(false);
+    expect((webApiAuthorizationParts(read.value.capability).endpoints as Array<{ id: string; headers?: unknown }>).find((endpoint) => endpoint.id === 'profile')?.headers).toEqual({ Accept: 'text/plain' });
+    expect(errorsOf(withHeaders({ Cookie: 'a=1', 'Sec-Fetch-Mode': 'navigate' }))).toEqual([
+      'Endpoint "profile" can\'t set Cookie: the browser sends its own.',
+      'Endpoint "profile" can\'t set Sec-Fetch-Mode: the browser sends its own.',
+    ]);
+    expect(errorsOf(withHeaders({ 'Bad Name': 'x', 'X-Two': 'a\nb' }))).toEqual([
+      'Endpoint "profile" has an invalid header name "Bad Name".',
+      'Endpoint "profile" header X-Two must be one line of text.',
+    ]);
+  });
+
   it('keeps an API page on the service\'s own site, empty keeps none, and refuses one elsewhere', () => {
     const page = `${new URL(analysisServiceCapability.pageUrl).origin}/api/session`;
     const read = readWebApiBlockConfig(rawWebApi({ apiPageUrl: page }));

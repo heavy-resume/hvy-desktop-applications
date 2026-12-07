@@ -140,7 +140,8 @@ export function webApiAuthorizationParts(capability: WebApiCapability): Record<s
     page: { pageUrl: capability.pageUrl, apiPageUrl: capability.apiPageUrl ?? null },
     session: capability.session ?? null,
     endpoints: capability.endpoints
-      .map((endpoint) => ({ id: endpoint.id, method: endpoint.method, ...(endpoint.origin ? { origin: endpoint.origin } : {}), path: endpoint.path, inputSchema: endpoint.inputSchema, idempotency: endpoint.idempotency ?? null, servesDocument: endpoint.servesDocument ?? null }))
+      // Headers only when it has some, so an endpoint without them is approved as before.
+      .map((endpoint) => ({ id: endpoint.id, method: endpoint.method, ...(endpoint.origin ? { origin: endpoint.origin } : {}), path: endpoint.path, inputSchema: endpoint.inputSchema, idempotency: endpoint.idempotency ?? null, servesDocument: endpoint.servesDocument ?? null, ...(endpoint.headers ? { headers: endpoint.headers } : {}) }))
       .sort((left, right) => left.id.localeCompare(right.id)),
     reads: [...(capability.readOrigins ?? [])].sort(),
     ...calledOrigins(capability),
