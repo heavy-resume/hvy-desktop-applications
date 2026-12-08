@@ -659,6 +659,14 @@ export function routeNativeEditCommand(command: 'undo' | 'redo'): boolean {
   const target = document.activeElement;
   if (!(target instanceof HTMLElement)) return false;
   if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target.isContentEditable)) return false;
+  // The menu's Undo/Redo arrive as the browser's own would: a document editor takes them into the document's history
+  // (the reference implementation's beforeinput handler), and anything it leaves gets the browser's native command.
+  const handledByDocument = !target.dispatchEvent(new InputEvent('beforeinput', {
+    bubbles: true,
+    cancelable: true,
+    inputType: command === 'undo' ? 'historyUndo' : 'historyRedo',
+  }));
+  if (handledByDocument) return true;
   if (target.closest('#hvyMount') && target.isContentEditable && !document.queryCommandEnabled(command)) return false;
   document.execCommand(command);
   return true;
