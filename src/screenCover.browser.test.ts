@@ -85,3 +85,23 @@ it('shows the window as it was, scrolled, typed into, and drawn, over whatever G
     goneAfterFrame: true,
   });
 });
+
+it('is gone as soon as Galaxy is back when the window is hidden, which draws no frame to wait for', async () => {
+  const result = await page.evaluate(async () => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    // As in a hidden WKWebView: no frame comes.
+    const realRequestAnimationFrame = window.requestAnimationFrame;
+    window.requestAnimationFrame = () => 0;
+    try {
+      let coveredDuring = false;
+      await (window as any).behindScreenCover(async () => {
+        coveredDuring = Boolean(document.querySelector('.screen-cover'));
+      });
+      return { coveredDuring, goneAfterwards: !document.querySelector('.screen-cover') };
+    } finally {
+      window.requestAnimationFrame = realRequestAnimationFrame;
+      delete (document as any).visibilityState;
+    }
+  });
+  expect(result).toEqual({ coveredDuring: true, goneAfterwards: true });
+});

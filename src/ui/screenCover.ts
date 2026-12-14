@@ -16,8 +16,11 @@ export async function behindScreenCover<T>(task: () => Promise<T>): Promise<T> {
     if (depth === 0) {
       const shown = cover;
       cover = null;
-      // After the next frame, so the tab underneath has drawn first.
-      requestAnimationFrame(() => shown?.remove());
+      // After the next frame, so the tab underneath has drawn first. A hidden window draws no frames (WKWebView never ran
+      // that callback, even once the window was back, leaving the copy over it for good), and there is no one to hide
+      // the switch from: it goes now.
+      if (document.visibilityState === 'hidden') shown?.remove();
+      else requestAnimationFrame(() => shown?.remove());
     }
   }
 }
