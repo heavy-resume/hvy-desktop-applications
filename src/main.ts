@@ -8,7 +8,7 @@ import { trace } from './traceLog';
 import { getFileActionAvailability } from './fileActions';
 import { applyMountedRecoveryState, deserializeHvy, getMountedRecoveryState, isMountedDocumentDirty, markMountedDocumentSaved, mountHvyDocument, powerScriptDescriptors, type HvyMode, type MountedDocument, type VisualDocument } from './hvy';
 import { attachMatchingSidecarEmbeddingIndex, writePreparedDocumentEmbeddingSidecar } from './embeddingIndex';
-import { state } from './state';
+import { state, type OpenDocument } from './state';
 import { hasBackgroundWork, releaseWebAutomation, setAutomationChangeMarker, setOpenDocumentCheck, watchBackgroundWork } from './webAutomation/app';
 import { removeRuntimeDocument, runtimeDocumentAtPath, runtimeDocumentForFile, updateRuntimeDocumentFile, type RuntimeDocument } from './runtimeDocuments';
 import { createHandlers } from './mainHandlers';
@@ -61,6 +61,7 @@ export interface DocumentSession {
   readOnly: boolean;
   hiddenFromAI: boolean;
   isNew: boolean;
+  newDocumentLocation?: OpenDocument['newDocumentLocation'];
   metaOpen: boolean;
   document: VisualDocument;
   chatState: ReturnType<MountedDocument['mount']['getChatState']> | null;
@@ -402,7 +403,7 @@ export function activateWorkspaceChatDocument(): void {
   };
   state.selectedFilePath = null;
 }
-export async function openDocument(physicalFile: DocumentFile, options: { source?: RuntimeDocument; reloadFromDisk?: boolean; versionId?: string; defaultDocument?: boolean; defaultDocumentLabel?: string; includedDocumentId?: string; isNew?: boolean; recovered?: boolean; deferMount?: boolean; recoveryBackupId?: string | null; readOnly?: boolean; hiddenFromAI?: boolean; initialMode?: HvyMode; /** The user just created this document (from a template, an import, or blank). */ created?: boolean; historyPreview?: { sourcePath: string; sourceName: string; versionId: string } } = {}): Promise<void> {
+export async function openDocument(physicalFile: DocumentFile, options: { source?: RuntimeDocument; reloadFromDisk?: boolean; versionId?: string; defaultDocument?: boolean; defaultDocumentLabel?: string; includedDocumentId?: string; isNew?: boolean; newDocumentLocation?: OpenDocument['newDocumentLocation']; recovered?: boolean; deferMount?: boolean; recoveryBackupId?: string | null; readOnly?: boolean; hiddenFromAI?: boolean; initialMode?: HvyMode; /** The user just created this document (from a template, an import, or blank). */ created?: boolean; historyPreview?: { sourcePath: string; sourceName: string; versionId: string } } = {}): Promise<void> {
   const file = documentFileWithWorkspaceName(physicalFile, state.workspaces);
   const source = options.source ?? runtimeDocumentForFile(file, { distinct: options.isNew || options.defaultDocument });
   if (source.path === file.path && (source.name !== file.name || source.extension !== file.extension)) {
@@ -486,6 +487,7 @@ export async function openDocument(physicalFile: DocumentFile, options: { source
     readOnly,
     hiddenFromAI,
     isNew: session?.isNew ?? options.isNew === true,
+    newDocumentLocation: session?.newDocumentLocation ?? options.newDocumentLocation,
     metaOpen: viewSession?.metaOpen ?? false,
     mounted: null,
     recoveryBackupId: session?.recoveryBackupId ?? options.recoveryBackupId ?? null,
@@ -588,6 +590,7 @@ export function preserveCurrentDocumentSession(): void {
     readOnly: openDocument.readOnly,
     hiddenFromAI: openDocument.hiddenFromAI,
     isNew: openDocument.isNew,
+    newDocumentLocation: openDocument.newDocumentLocation,
     metaOpen: openDocument.metaOpen,
     document,
     chatState: openDocument.mounted?.mount.getChatState() ?? null,
@@ -624,6 +627,7 @@ export function updateCurrentDocumentSession(document: VisualDocument): void {
     readOnly: openDocument.readOnly,
     hiddenFromAI: openDocument.hiddenFromAI,
     isNew: openDocument.isNew,
+    newDocumentLocation: openDocument.newDocumentLocation,
     metaOpen: openDocument.metaOpen,
     document,
     chatState: openDocument.mounted?.mount.getChatState() ?? documentSessions.get(openDocument.versionId)?.chatState ?? null,

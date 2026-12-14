@@ -139,6 +139,34 @@ describe('save as destination', () => {
     expect(html).toContain('type="submit" disabled>Save</button>');
   });
 
+  it('defaults a new document to the folder it was created from', () => {
+    const html = renderSaveAsDialog({
+      saveAsDialogOpen: true,
+      saveAsKind: 'document',
+      saveAsScope: 'workspace',
+      saveAsSuggestedName: '',
+      selectedWorkspacePath: '/other',
+      workspaces: [
+        { path: '/other', manifest: { name: 'Other' }, files: [] },
+        {
+          path: '/workspace',
+          manifest: { name: 'Plans' },
+          files: [{ kind: 'folder', name: 'Drafts', path: '/workspace/drafts', relativePath: 'drafts', children: [] }],
+        },
+      ],
+      document: {
+        source: { name: 'Untitled.hvy', extension: '.hvy', path: '' },
+        virtual: null,
+        isNew: true,
+        newDocumentLocation: { workspacePath: '/workspace', directory: 'drafts' },
+      },
+      busy: false,
+    } as unknown as AppState);
+
+    expect(html).toMatch(/data-workspace-path="\/workspace"\s+data-target-directory="drafts"\s+checked/);
+    expect(html).not.toMatch(/data-target-directory=""\s+checked/);
+  });
+
   it('fills a new document name from its first text line and enables Save', () => {
     const html = renderSaveAsDialog({
       saveAsDialogOpen: true,

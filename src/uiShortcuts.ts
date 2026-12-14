@@ -7,6 +7,13 @@ export function findRichTextActionButton(editable: HTMLElement, action: RichText
   return surface?.querySelector<HTMLButtonElement>(`[data-rich-action="${action}"]`) ?? null;
 }
 
+// The reference toolbar records the editor's selection on the button's mousedown and applies the action to that
+// record on click, so a shortcut presses the button the way a pointer does.
+export function pressRichTextActionButton(button: HTMLButtonElement): void {
+  button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+  button.click();
+}
+
 export function hasOpenHvyModal(root: ParentNode): boolean {
   return Boolean(root.querySelector('.modal-root'));
 }

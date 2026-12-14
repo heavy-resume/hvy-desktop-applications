@@ -30,6 +30,8 @@ export interface OpenDocument {
   readOnly: boolean;
   hiddenFromAI: boolean;
   isNew: boolean;
+  /** Where an unsaved new document was created; Save As starts there. */
+  newDocumentLocation?: { workspacePath: string; directory: string };
   metaOpen: boolean;
   mounted: MountedDocument | null;
   recoveryBackupId: string | null;

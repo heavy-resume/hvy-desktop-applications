@@ -489,11 +489,15 @@ export function renderSaveAsDialog(state: AppState): string {
   const anywhereActive = !workspaceActive && !appActive;
   const sourcePath = state.document.historySourcePath ?? state.document.source.path;
   const sourceWorkspacePath = currentDocumentWorkspacePath(state);
+  const newDocumentLocation = state.document.isNew && workspaces.some((workspace) => workspace.path === state.document?.newDocumentLocation?.workspacePath)
+    ? state.document.newDocumentLocation
+    : undefined;
   const selectedWorkspacePath = sourceWorkspacePath
+    ?? newDocumentLocation?.workspacePath
     ?? (workspaces.some((workspace) => workspace.path === state.selectedWorkspacePath) ? state.selectedWorkspacePath : workspaces[0]?.path ?? null);
   const relativePath = sourceWorkspacePath ? sourcePath.replace(/\\/g, '/').slice(sourceWorkspacePath.replace(/\\/g, '/').replace(/\/$/, '').length + 1) : '';
   const sourceDirectory = relativePath.includes('/') ? relativePath.slice(0, relativePath.lastIndexOf('/')) : '';
-  const targetDirectory = sourceDirectory === 'templates' || sourceDirectory.startsWith('templates/') ? '' : sourceDirectory;
+  const targetDirectory = sourceDirectory === 'templates' || sourceDirectory.startsWith('templates/') ? '' : sourceWorkspacePath ? sourceDirectory : newDocumentLocation?.directory ?? '';
   const sourceName = state.document.historySourceName ?? state.document.source.name;
   const name = state.document.isNew ? state.saveAsSuggestedName : template
     ? sourceName.replace(/\.(t?hvy|phvy|md)$/i, '')

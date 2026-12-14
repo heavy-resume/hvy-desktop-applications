@@ -509,6 +509,7 @@ export function createWorkspaceHandlers(): Partial<UiHandlers> {
     const fileName = `Untitled${extension}`;
     const template = creationTemplate(workspacePath, state.newDocumentType, templateId, 'Untitled');
     const blank = isBlankCreationTemplate(workspacePath, state.newDocumentType, templateId);
+    const newDocumentLocation = { workspacePath, directory: state.newDocumentDirectory };
     state.newDocumentWorkspacePath = null;
     state.newDocumentDirectory = '';
     state.selectedWorkspacePath = workspacePath;
@@ -517,7 +518,7 @@ export function createWorkspaceHandlers(): Partial<UiHandlers> {
       name: fileName,
       extension,
       bytes: Array.from(new TextEncoder().encode(template)),
-    }, { isNew: true, deferMount: true, ...(blank ? { initialMode: 'editor' as const } : {}) });
+    }, { isNew: true, newDocumentLocation, deferMount: true, ...(blank ? { initialMode: 'editor' as const } : {}) });
     state.status = 'Created untitled document';
   }),
   cancelNewDocument: () => {

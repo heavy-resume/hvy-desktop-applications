@@ -1,5 +1,5 @@
 import { type AppState } from '../state';
-import { findRichTextActionButton, richTextActionForShortcutKey, type RichTextAction } from '../uiShortcuts';
+import { findRichTextActionButton, pressRichTextActionButton, richTextActionForShortcutKey, type RichTextAction } from '../uiShortcuts';
 import { MAX_WORKSPACE_SIDEBAR_WIDTH, MIN_WORKSPACE_SIDEBAR_WIDTH } from './core';
 import { findWorkspaceFileByPath, workspacePathForFileNode } from './events-workspace';
 import { readAiSettingsForm, readAppSettingsForm, readMcpSettingsForm } from './render-ai-mcp';
@@ -309,7 +309,7 @@ export function clickActiveRichTextAction(root: HTMLElement, action: RichTextAct
   if (!editable) return false;
   const button = findRichTextActionButton(editable, action);
   if (!button) return false;
-  button.click();
+  pressRichTextActionButton(button);
   return true;
 }
 

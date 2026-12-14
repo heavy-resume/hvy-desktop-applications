@@ -17,7 +17,7 @@ import { refreshInstalledPlugins } from './pluginManager';
 import { handleWebCapabilityIntegrationResult } from './webCapabilityRuntime';
 import { handleIntegrationWebMcpResult } from './integrationWebMcpRuntime';
 import { browserClosed, browserResultRequestId } from './browserRequests';
-import { findRichTextActionButton, hasOpenHvyModal } from './uiShortcuts';
+import { findRichTextActionButton, hasOpenHvyModal, pressRichTextActionButton } from './uiShortcuts';
 import { pathForFileKey, runtimeDocumentForFile } from './runtimeDocuments';
 import { extractEncryptionKeyIds, tryEnsureDocumentKeysLoaded } from './documentKeys';
 import { loadWorkspaceExpansionState, loadWorkspaceFolderExpansionState } from './workspaceExpansionState';
@@ -599,7 +599,8 @@ export function performRichTextAction(action: 'bold' | 'italic' | 'underline' | 
   }
   const editable = getActiveRichEditable();
   if (!editable || !root) return;
-  findRichTextActionButton(editable, action)?.click();
+  const button = findRichTextActionButton(editable, action);
+  if (button) pressRichTextActionButton(button);
 }
 
 async function pastePlainTextFromSystemClipboard(): Promise<void> {
