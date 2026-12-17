@@ -14,6 +14,11 @@ export function bindEscapeEvents(root: HTMLElement, handlers: UiHandlers, state:
     }
     if (event.key !== 'Escape') return;
     const target = event.target instanceof HTMLElement ? event.target : null;
+    if (root.querySelector('.screenshot-permission-dialog')) {
+      event.preventDefault();
+      handlers.answerScreenshotPermission('deny');
+      return;
+    }
     if (root.querySelector('.integration-webmcp-result-dialog')) {
       event.preventDefault();
       handlers.closeIntegrationWebMcpResult();
@@ -153,6 +158,11 @@ export function bindEscapeEvents(root: HTMLElement, handlers: UiHandlers, state:
     if (root.querySelector('.app-close-dialog')) {
       event.preventDefault();
       handlers.cancelAppClose();
+      return;
+    }
+    if (root.querySelector('.pdf-password-dialog')) {
+      event.preventDefault();
+      handlers.cancelPdfPasswordDialog();
       return;
     }
     if (root.querySelector('[aria-label="PDF exported"]')) {

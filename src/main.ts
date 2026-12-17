@@ -1,4 +1,4 @@
-import { documentFileChanges } from './documentFileChanges';
+import { documentFileChanges, parsedFromBytes } from './documentFileChanges';
 import { startDocumentFileMonitor } from './mainDocumentFileMonitor';
 import './styles.css';
 import type { HvyDocumentSearchDocument } from '../../heavy-file-format/src/search/types';
@@ -9,7 +9,7 @@ import { getFileActionAvailability } from './fileActions';
 import { applyMountedRecoveryState, deserializeHvy, getMountedRecoveryState, isMountedDocumentDirty, markMountedDocumentSaved, mountHvyDocument, powerScriptDescriptors, type HvyMode, type MountedDocument, type VisualDocument } from './hvy';
 import { attachMatchingSidecarEmbeddingIndex, writePreparedDocumentEmbeddingSidecar } from './embeddingIndex';
 import { state, type OpenDocument } from './state';
-import { hasBackgroundWork, releaseWebAutomation, setAutomationChangeMarker, setOpenDocumentCheck, watchBackgroundWork } from './webAutomation/app';
+import { hasWebAutomation, releaseWebAutomation, setAutomationChangeMarker, setOpenDocumentCheck } from './webAutomation/app';
 import { removeRuntimeDocument, runtimeDocumentAtPath, runtimeDocumentForFile, updateRuntimeDocumentFile, type RuntimeDocument } from './runtimeDocuments';
 import { createHandlers } from './mainHandlers';
 import { applyAppColorTheme, boot, refreshRecents } from './mainStartup';
@@ -26,7 +26,7 @@ import { captureDocumentViewState, restoreDocumentViewState, type DocumentViewSt
 import { documentDirtyAfterMountedChange, mountedDocumentDirtyAfterMount, recoveryDocumentTabName } from './recoveryDocuments';
 import { documentFileWithWorkspaceName } from './workspaceFiles';
 export { applyWorkspaceFilterToCurrentDocument, clearWorkspaceFilter, createWorkspaceFilterSnapshotForDocument, ensureWorkspaceFileAiAccess, normalizeFilePath, submitWorkspaceFilter, syncOpenDocumentAiAccess, syncOpenDocumentWorkspaceAccess, workspaceFileAiAccess, displayDocumentName } from './mainWorkspaceFilter';
-export { backupDocumentKey, cancelSaveConflict, clearActiveRestoredBackupSuppression, clearRecoveryDraftsForDocument, closeAppWithoutSaving, closeCurrentDocument, closeDocumentTab, closeDocumentWithoutSaving, commitTabStack, confirmSaveConflict, cycleTabStack, deleteBackupTracking, discardRecoveryStateForBackup, exportCurrentDocumentPdf, handleAppCloseRequest, hasUnsavedWritableDocument, markActiveDocumentBackupChanged, markRestoredBackupSuppression, moveBackupTracking, relocateRecoveryDraftsForDocument, openRecoveryDialog, openRecoveryDialogOnBoot, openSaveAsDialog, openSavedVersionPreview, openVersionHistory, saveAndCloseApp, saveAndCloseDocument, saveBeforeExportPdf, checkpointDocument, saveCurrentDocument, saveCurrentDocumentAsAnywhere, scheduleBackupActiveDocument, selectDocumentTab, setupRecoveryLifecycle, startBackupTimer } from './mainDocumentSave';
+export { backupDocumentKey, cancelSaveConflict, clearActiveRestoredBackupSuppression, clearRecoveryDraftsForDocument, closeAppWithoutSaving, closeCurrentDocument, closeDocumentTab, closeDocumentWithoutSaving, commitTabStack, confirmSaveConflict, cycleTabStack, deleteBackupTracking, discardRecoveryStateForBackup, cancelPdfExport, exportCurrentDocumentPdf, handleAppCloseRequest, hasUnsavedWritableDocument, markActiveDocumentBackupChanged, markRestoredBackupSuppression, moveBackupTracking, relocateRecoveryDraftsForDocument, openRecoveryDialog, openRecoveryDialogOnBoot, openSaveAsDialog, openSavedVersionPreview, openVersionHistory, saveAndCloseApp, saveAndCloseDocument, saveBeforeExportPdf, checkpointDocument, saveCurrentDocument, saveCurrentDocumentAsAnywhere, scheduleBackupActiveDocument, selectDocumentTab, setupRecoveryLifecycle, startBackupTimer, startPdfExport } from './mainDocumentSave';
 export { recoveryDocumentId } from './recoveryDocuments';
 export { refreshOpenWorkspaceForFile, createBlankDocument, currentDocumentCanSaveToWorkspace, openWorkspaceTransfer, workspaceTransferBusyLabel, saveCurrentDocumentToWorkspace, saveImportedDocumentToWorkspace, createTemporaryImportMount, moveOpenWorkspaceFileToWorkspace, copyOpenWorkspaceFileToWorkspace, convertOpenWorkspaceFileKind, finishAddingFilesToWorkspace, relocateFiles, droppedWorkspaceFilesFrom, workspacePathForFile, loadWorkspace, loadWorkspaceEntry, retryWorkspaceEntry, workspaceDisplayNameFromPath, showWorkspaceDocumentsView, refreshSavedTemplates, templatesForCurrentWorkspaceDocumentType, creationTemplate, isBlankCreationTemplate, upsertWorkspace, sortWorkspaces, reorderedWorkspaceEntries, sortedWorkspaceEntries, syncMcpWorkspaces, syncFileMenuState, hasOpenWorkspaceNamed, type WorkspaceOrderSort } from './mainWorkspaceUtils';
 export { defaultHvyDocument, documentFileName, workspaceRootDocumentFileName, hasInvalidDocumentNameSyntax, documentTypeForExtension, documentTitle, syncRenamedTemplateMetadata, renameTemplateDefinitionEntries, hasDocumentExtension, templateFileName, pdfFileName, revealStatusLabel, applyTemplateTitle, documentStorageKey, normalizeDocumentMode, closeUiBeforeAiSettings, closeUiBeforeAbout, closeUiBeforeAppSettings, closeUiBeforeColorTheme, closeUiBeforeMcpSettings, closeUiBeforeWorkspaceFilter, persistAndApplyColorTheme, updateThemeRowChrome, currentThemeDisplayName, themeSuggestedFileName, cssEscape, closeMountedTransientUi, cloneAiSettings, cloneAppSettings, cloneMcpSettings, aiSettingsChanged, appSettingsChanged, mcpSettingsChanged, copyMcpConnectionUrl, copyMcpBearerToken, copyMcpSetupValue, canonicalAiSettings, canonicalAppSettings, normalizeAiMaxContextChars, normalizeMaxConcurrentSemanticFilters, normalizeImageAttachmentMaxDimensions, effectiveImageAttachmentMaxDimensions, requestWorkspaceInitialization, createWorkspaceInChosenFolder, saveSettingsForMovedFile, clearHomepageDocumentPath, clearArchivedHomepageDocument } from './mainUtilities';
@@ -117,26 +117,26 @@ function markBackgroundDocumentChanged(document: object): void {
 setAutomationChangeMarker(markBackgroundDocumentChanged);
 
 /**
- * Mounts kept for tabs switched away from while their document has background work, by tab. A document's scripts only
- * hear their callbacks (queue results, finished calls) while it is mounted, so its mount stays, detached (nothing drawn,
- * its callbacks still running), until the work ends (then it goes, and the tab is a session as any other) or the tab
- * closes. Its pane element goes with it, out of the page: the listeners Galaxy's mount wrappers bound to it (links,
- * attachments, chat resizing) stay with that mount, not the next tab's. Switching back puts the element back in the pane
- * and attaches the same mount to it, drawn again: nothing is loaded or run again.
+ * Mounts kept for tabs switched away from while their document's web automation is open, by tab. A document's scripts
+ * only hear their callbacks (queue results, finished calls) while it is mounted, and its automation's calls are allowed
+ * by that mount's plugin approvals, so its mount stays, detached (nothing drawn, its callbacks still running), until the
+ * tab closes: its queues live on in the app, paused or idle, and may run again (Resume, signing in again) with no one
+ * switching to it. Its pane element goes with it, out of the page: the listeners Galaxy's mount wrappers bound to it
+ * (links, attachments, chat resizing) stay with that mount, not the next tab's. Switching back puts the element back in
+ * the pane and attaches the same mount to it, drawn again: nothing is loaded or run again, and its file isn't read.
  */
 interface ParkedMount {
   root: HTMLElement;
   mounted: MountedDocument;
-  stopWatching: () => void;
 }
 const parkedMounts = new Map<string, ParkedMount>();
 
-/** The document pane's mount, as its tab is switched away from: kept while its document has background work, or destroyed. */
+/** The document pane's mount, as its tab is switched away from: kept while its document's web automation is open, or destroyed. */
 function releaseCurrentMount(): void {
   const current = state.document;
   const mounted = current?.mounted;
   if (!current || !mounted) return;
-  if (!mountRoot || current.virtual || !hasBackgroundWork(mounted.document)) {
+  if (!mountRoot || current.virtual || !hasWebAutomation(mounted.document)) {
     mounted.mount.destroy();
     return;
   }
@@ -151,11 +151,7 @@ function releaseCurrentMount(): void {
   current.mounted = null;
   mountThemeReapplyCleanup?.();
   mountThemeReapplyCleanup = null;
-  const versionId = current.versionId;
-  const stopWatching = watchBackgroundWork(mounted.document, (busy) => {
-    if (!busy) takeParkedMount(versionId)?.mounted.mount.destroy();
-  });
-  parkedMounts.set(versionId, { root, mounted, stopWatching });
+  parkedMounts.set(current.versionId, { root, mounted });
 }
 
 /** Whether a tab's mount is kept: switching to it puts that back, so its file needn't be read. */
@@ -163,7 +159,7 @@ export function hasParkedMount(versionId: string): boolean {
   return parkedMounts.has(versionId);
 }
 
-/** A background tab's kept mount (its document still working), if it has one. */
+/** A background tab's kept mount (its document's web automation open), if it has one. */
 export function parkedMountedDocument(versionId: string): MountedDocument | null {
   return parkedMounts.get(versionId)?.mounted ?? null;
 }
@@ -173,7 +169,6 @@ function takeParkedMount(versionId: string): ParkedMount | null {
   const parked = parkedMounts.get(versionId);
   if (!parked) return null;
   parkedMounts.delete(versionId);
-  parked.stopWatching();
   return parked;
 }
 
@@ -434,7 +429,9 @@ export async function openDocument(physicalFile: DocumentFile, options: { source
     ? storedSession
     : null;
   const bytes = measureDebug('load', 'openDocument:bytesToUint8Array', { path: file.path, byteCount: file.bytes.length }, () => documentFileBytes(file));
-  const cachedFilterDocument = options.defaultDocument || options.recovered || options.isNew ? null : workspaceFilterDocumentCache.get(file.path) ?? null;
+  // The workspace filter's parse of the file, when the file still holds what it parsed (an agent may have changed it since).
+  const filterDocument = options.defaultDocument || options.recovered || options.isNew ? null : workspaceFilterDocumentCache.get(file.path) ?? null;
+  const cachedFilterDocument = filterDocument && await parsedFromBytes(filterDocument, file.bytes) ? filterDocument : null;
   if (!options.defaultDocument && !options.isNew && !options.recovered && !options.historyPreview) {
     await documentFileChanges.remember(file.path, file.bytes, options.reloadFromDisk === true || (!session && !cachedFilterDocument));
   }

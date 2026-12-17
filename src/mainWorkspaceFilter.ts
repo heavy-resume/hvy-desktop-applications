@@ -1,6 +1,7 @@
 import type { HvyDocumentSearchDocument, HvySemanticFilterProvider } from '../../heavy-file-format/src/search/types';
 import { getSemanticResponseDebug } from './aiClient';
 import { readDocumentFile, type Workspace, type WorkspaceFileNode } from './backend';
+import { rememberParsedBytes } from './documentFileChanges';
 import { logDebugEvent } from './debugLog';
 import { runtimeDocumentAtPath } from './runtimeDocuments';
 import { flattenWorkspaceFiles } from './workspaceFiles';
@@ -402,10 +403,12 @@ export async function buildWorkspaceFilterDocuments(
     }
     try {
       const documentFile = await readDocumentFile(file.path);
+      const document = await deserializeHvy(new Uint8Array(documentFile.bytes), documentFile.extension);
+      await rememberParsedBytes(document, documentFile.bytes);
       documents.push({
         documentId: file.path,
         documentTitle: displayDocumentName(documentFile.name),
-        document: await deserializeHvy(new Uint8Array(documentFile.bytes), documentFile.extension),
+        document,
       });
     } catch {
       // Keep workspace filtering resilient if one file was moved, deleted, or cannot be parsed.

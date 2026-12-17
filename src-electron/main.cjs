@@ -195,8 +195,9 @@ function createWindow() {
   window.once('ready-to-show', () => window.show());
   installEditableContextMenu(window);
   window.webContents.setVisualZoomLevelLimits(1, 1);
-  window.webContents.on('did-start-loading', () => {
-    if (mainWindow === window) webMcpBrokerRendererReady = false;
+  // Only a new page in the main frame ends the renderer's broker listener; a document's script frames load without it.
+  window.webContents.on('did-start-navigation', (event) => {
+    if (mainWindow === window && event.isMainFrame && !event.isSameDocument) webMcpBrokerRendererReady = false;
   });
   window.on('close', (event) => {
     if (appCloseAllowed) return;
@@ -307,6 +308,19 @@ async function loadPluginBuilderRenderer(window, workspacePaths, selectedWorkspa
   await window.loadFile(path.join(__dirname, '..', 'dist', 'pages', 'plugin-builder.html'), { query });
 }
 
+// An agent's screenshot of the document the user is looking at (src/documentScreenshot.ts), in window pixels.
+async function captureDocumentScreenshot(rect) {
+  if (!mainWindow || mainWindow.isDestroyed()) throw new Error("Galaxy's window is unavailable.");
+  const image = await mainWindow.webContents.capturePage({
+    x: Math.round(rect.x),
+    y: Math.round(rect.y),
+    width: Math.round(rect.width),
+    height: Math.round(rect.height),
+  });
+  const size = image.getSize();
+  return { data: image.toPNG().toString('base64'), width: size.width, height: size.height };
+}
+
 function buildMenu() {
   const recent = readJson(dataPath(RECENT_STATE), { workspaces: [], files: [] });
   const template = [
@@ -342,6 +356,7 @@ function buildMenu() {
         menuItem('Save to Workspace...', 'save-to-workspace'),
         { type: 'separator' },
         menuItem('Export PDF...', 'export-pdf'),
+        menuItem('Export Protected PDF...', 'export-protected-pdf'),
         menuItem('Import Into Current...', 'import-current'),
         { type: 'separator' },
         menuItem('Encrypt Document...', 'encrypt-document'),
@@ -461,7 +476,7 @@ function fileMenuItemEnabled(id) {
   if (id === 'save') return fileMenuState.save;
   if (id === 'save-as') return fileMenuState.saveAs;
   if (id === 'save-to-workspace') return fileMenuState.saveToWorkspace;
-  if (id === 'export-pdf') return fileMenuState.exportPdf;
+  if (id === 'export-pdf' || id === 'export-protected-pdf') return fileMenuState.exportPdf;
   if (id === 'import-current') return fileMenuState.importCurrent;
   if (id === 'encrypt-document') return fileMenuState.encryptDocument;
   if (id === 'decrypt-document') return fileMenuState.decryptDocument;
@@ -610,6 +625,7 @@ function fileMenuStateEntries(state) {
     'save-as': state.saveAs,
     'save-to-workspace': state.saveToWorkspace,
     'export-pdf': state.exportPdf,
+    'export-protected-pdf': state.exportPdf,
     'import-current': state.importCurrent,
     'encrypt-document': state.encryptDocument,
     'decrypt-document': state.decryptDocument,
@@ -651,6 +667,7 @@ async function handleCommand(command, args) {
       return Boolean(browser?.window && !browser.window.isDestroyed() && !browser.closePromise);
     }
     case 'complete_web_mcp_broker_request': return completeWebMcpBrokerRequest(args.requestId, args.value, args.error);
+    case 'capture_document_screenshot': return captureDocumentScreenshot(args.rect);
     case 'probe_integration_cookie_storage': return probeIntegrationCookieStorage();
     case 'load_integration_vault_status': return loadIntegrationVaultStatus();
     case 'setup_integration_vault': return setupIntegrationVault();
@@ -4163,6 +4180,7 @@ function defaultMcpSettings() {
     port: 8794,
     writeAccess: 'hvyCliEdits',
     integrationAccess: 'off',
+    screenshotAccess: 'ask',
     bearerToken: crypto.randomBytes(32).toString('base64url'),
   };
 }
@@ -4189,6 +4207,9 @@ function normalizeMcpSettings(settings) {
   normalized.integrationAccess = ['off', 'read', 'actions'].includes(normalized.integrationAccess)
     ? normalized.integrationAccess
     : 'off';
+  normalized.screenshotAccess = ['ask', 'allow', 'off'].includes(normalized.screenshotAccess)
+    ? normalized.screenshotAccess
+    : 'ask';
   return normalized;
 }
 

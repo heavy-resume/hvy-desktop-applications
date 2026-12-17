@@ -440,12 +440,14 @@ const recoveryDraftStoreRequest = indexedStore(RECOVERY_DRAFT_DB_NAME, RECOVERY_
 
 export type McpWriteAccess = 'searchOnly' | 'hvyCliEdits' | 'createImportSave';
 export type McpIntegrationAccess = 'off' | 'read' | 'actions';
+export type McpScreenshotAccess = 'ask' | 'allow' | 'off';
 
 export interface McpSettings {
   startAutomatically: boolean;
   port: number | null;
   writeAccess: McpWriteAccess;
   integrationAccess: McpIntegrationAccess;
+  screenshotAccess: McpScreenshotAccess;
   bearerToken: string;
 }
 
@@ -942,6 +944,7 @@ export function defaultMcpSettings(): McpSettings {
     port: 8794,
     writeAccess: 'hvyCliEdits',
     integrationAccess: 'off',
+    screenshotAccess: 'ask',
     bearerToken: generateMcpBearerToken(),
   };
 }
@@ -1648,7 +1651,9 @@ export function onIntegrationBrowserEvent(handler: (browserEvent: unknown) => vo
 
 export interface WebMcpBrokerRequest {
   requestId: string;
-  operation: 'list' | 'call' | 'list-records' | 'fetch-records';
+  operation: 'list' | 'call' | 'list-records' | 'fetch-records' | 'screenshot';
+  path?: string;
+  target?: DocumentScreenshotTarget;
   integrationId?: string;
   actionId?: string;
   pageId?: string;
@@ -1667,6 +1672,38 @@ export async function onWebMcpBrokerRequest(handler: (request: WebMcpBrokerReque
     unlisten();
     void invokeDesktop('set_web_mcp_broker_renderer_ready', { ready: false });
   };
+}
+
+/** One section or component by id, or a band of the open document in window pixels from its top. */
+export interface DocumentScreenshotTarget {
+  id?: string;
+  y?: number;
+  height?: number;
+}
+
+export interface WindowRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The PNG as base64 and its size in image pixels (window pixels times the display's scale). */
+export interface WindowCapture {
+  data: string;
+  width: number;
+  height: number;
+}
+
+/** A capture, and where it sits in the document in window pixels. */
+export interface DocumentScreenshot extends WindowCapture {
+  y: number;
+  regionHeight: number;
+  documentHeight: number;
+}
+
+export function captureWindowRect(rect: WindowRect): Promise<WindowCapture> {
+  return invokeDesktop('capture_document_screenshot', { rect });
 }
 
 export function completeWebMcpBrokerRequest(requestId: string, value?: unknown, error?: string): Promise<void> {

@@ -257,18 +257,26 @@ export async function saveCurrentDocumentAsAnywhere(): Promise<void> {
   });
 }
 
+// Held outside state so the password never lands in session snapshots; it survives the save prompt and save-conflict continuations.
+let pendingPdfPassword: string | null = null;
+
+export async function startPdfExport(password: string | null): Promise<void> {
+  pendingPdfPassword = password;
+  state.exportPdfProtected = Boolean(password);
+  await exportCurrentDocumentPdf();
+}
+
+export function cancelPdfExport(): void {
+  pendingPdfPassword = null;
+  state.exportPdfSavePromptOpen = false;
+}
+
 export async function exportCurrentDocumentPdf(): Promise<void> {
   const openDocument = state.document;
   const mounted = openDocument?.mounted;
   if (!openDocument || !mounted || openDocument.readOnly) return;
   if (openDocument.source.extension !== '.phvy') {
     state.status = 'PDF export is available for PHVY documents';
-    rerender({ preserveMountedDocument: true });
-    return;
-  }
-  if (mounted.document.encryption?.encrypted === true && !state.exportPdfPlaintextConfirmed) {
-    state.exportPdfSavePromptOpen = true;
-    state.status = 'Confirm plaintext PDF export';
     rerender({ preserveMountedDocument: true });
     return;
   }
@@ -280,25 +288,22 @@ export async function exportCurrentDocumentPdf(): Promise<void> {
   }
   await runBusy('Exporting PDF...', async () => {
     if (!state.document?.mounted) return;
-    const blob = await state.document.mounted.mount.getPdfBlob({ filename: pdfFileName(state.document.source.name) });
+    const password = pendingPdfPassword;
+    pendingPdfPassword = null;
+    const blob = await state.document.mounted.mount.getPdfBlob({ filename: pdfFileName(state.document.source.name), ...(password ? { password } : {}) });
     const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
     const savedPath = await savePdfAsDialog({ suggestedName: pdfFileName(state.document.source.name), bytes });
     state.exportedPdfPath = savedPath;
-    state.exportPdfPlaintextConfirmed = false;
     state.status = savedPath ? `Exported ${pdfFileName(state.document.source.name)}` : 'Ready';
   }, { preserveMountedDocument: true });
 }
 
 export async function saveBeforeExportPdf(): Promise<void> {
   state.exportPdfSavePromptOpen = false;
-  state.exportPdfPlaintextConfirmed = true;
   if (state.document && (state.document.isNew || state.document.dirty || (state.document.mounted && isMountedDocumentDirty(state.document.mounted)))) {
     await saveCurrentDocument({ continuation: 'saveBeforeExportPdf' });
   }
-  if (state.saveConflictDialogOpen) {
-    state.exportPdfPlaintextConfirmed = false;
-    return;
-  }
+  if (state.saveConflictDialogOpen) return;
   if (state.document && !state.document.dirty && !state.document.isNew) {
     await exportCurrentDocumentPdf();
   }

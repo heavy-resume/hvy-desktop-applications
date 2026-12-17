@@ -11,6 +11,8 @@ import { openDocumentAutomation, registerWebAutomationPlugins, type DocumentAuto
 import { executeHvyCliCommandSync } from '../../../../heavy-file-format/src/cli-core';
 import { WEB_API_PLUGIN_ID, WEB_AUTOMATION_SCHEMA_VERSION, WEB_COLLECTION_PLUGIN_ID, WEB_PROFILE_CONTEXT_PLUGIN_ID } from '../../webAutomation/configs';
 import type { StateRuntime } from '../../../../heavy-file-format/src/state';
+import { clearPluginAuthorization } from '../../../../heavy-file-format/src/plugins/authorization/plugin-authorization-policy';
+import { disposeScriptingCallbacks } from '../../../../heavy-file-format/src/plugins/scripting/callback-lifecycle';
 import { createDocumentState } from './documentHost';
 import { pluginAcceptanceKey } from '../../pluginManager';
 import type { QueueResult } from '../../webAutomation/queue';
@@ -489,6 +491,15 @@ export function createMockFlow<State = MockAnalysisServiceState>(options: MockFl
     // UI: queue reader, entry list.
     listQueue(queueId: string) {
       return automation.listQueue(queueId);
+    },
+
+    /**
+     * The app destroys the document's mount (a background tab's kept mount, once its work ended) while the tab's
+     * session keeps the document, so its automation stays open. As the embed's destroy() does to its state runtime.
+     */
+    destroyMount(): void {
+      disposeScriptingCallbacks(stateRuntime);
+      clearPluginAuthorization(stateRuntime);
     },
 
     /** The site's session expires or is revoked elsewhere. */

@@ -8,7 +8,9 @@ import { bindWorkspaceEvents } from './events-workspace';
 import { renderAiSettingsDialog, renderAiSettingsDiscardDialog, renderMcpSettingsDialog, renderMcpSettingsDiscardDialog, syncAiRangeFields } from './render-ai-mcp';
 import { renderAppSettingsDialog, renderAppSettingsDiscardDialog, renderDebugLogDialog, renderHomepageErrorDialog, renderHomepagePickerDialog, renderScriptingReviewDialog } from './render-app-settings';
 import { renderExternalFileChangeDialog, renderAppCloseDialog, renderCloseDocumentDialog, renderRecoveryDialog, renderSaveConflictDialog, renderVersionHistorySidebar, renderWorkspaceFileOperationPrompt } from './render-document-dialogs';
-import { renderAboutDialog, renderExportedPdfDialog, renderExportPdfSavePrompt, renderImportDialog, renderImportProgressDialog, renderNewDocumentDialog, updateImportSubmit } from './render-import';
+import { renderAboutDialog, renderImportDialog, renderImportProgressDialog, renderNewDocumentDialog, updateImportSubmit } from './render-import';
+import { renderExportedPdfDialog, renderExportPdfSavePrompt, renderPdfPasswordDialog } from './render-pdf-export';
+import { renderScreenshotPermissionDialog } from './render-screenshot-permission';
 import { renderAddIntegrationPageDialog, renderAddIntegrationProfileDialog, renderIntegrationActionBuilderDialog, renderIntegrationActionDiscardDialog, renderIntegrationActionResultDialog, renderIntegrationCommandBuilderDialog, renderIntegrationCommandDeleteDialog, renderIntegrationCommandRunDialog, renderIntegrationNavigationDialog, renderIntegrationPageDeleteDialog, renderIntegrationPageErrorDialog, renderIntegrationReadyChecksDialog, renderIntegrationRecordDeleteDialog, renderSiteSetupPrepareDialog, renderIntegrationRecordSourceDialog, renderIntegrationsDialog, renderIntegrationStructuredResultDialog, renderIntegrationVaultResetDialog, renderIntegrationWebMcpInvokeDialog, renderIntegrationWebMcpResultDialog, renderIntegrationWebMcpReviewDialog } from './render-integrations';
 import { funnelIcon, gearIcon, renderDocumentTabs, renderModeControls, renderTabStackPopover, renderToolbar } from './render-shell';
 import { renderColorThemeDialog } from './render-theme';
@@ -38,6 +40,7 @@ export let bindController: AbortController | null = null;
 export let uiBound = false;
 
 export let renderedRenameFilePath: string | null = null;
+let renderedPdfPasswordDialog = false;
 
 export let integrationActionBuilderScrollTop = 0;
 
@@ -273,8 +276,10 @@ export function renderModals(state: AppState): void {
     ${renderImportDialog(state)}
     ${renderImportProgressDialog(state)}
     ${renderSaveAsDialog(state)}
+    ${renderPdfPasswordDialog(state)}
     ${renderExportPdfSavePrompt(state)}
     ${renderExportedPdfDialog(state)}
+    ${renderScreenshotPermissionDialog(state)}
     ${renderAboutDialog(state)}
     ${renderIntegrationsDialog(state)}
     ${renderAddIntegrationPageDialog(state)}
@@ -443,6 +448,10 @@ export function refreshRenderedFormState(root: HTMLElement, state: AppState): vo
     root.querySelector<HTMLInputElement>('form[data-form="rename-file"] input[name="fileName"]')?.focus();
   }
   renderedRenameFilePath = state.renameFilePath;
+  if (state.exportPdfPasswordDialogOpen && !renderedPdfPasswordDialog) {
+    root.querySelector<HTMLInputElement>('form[data-form="pdf-password"] input[name="password"]')?.focus();
+  }
+  renderedPdfPasswordDialog = state.exportPdfPasswordDialogOpen;
 }
 
 export function dismissBackdropFromTarget(target: EventTarget | null): HTMLElement | null {

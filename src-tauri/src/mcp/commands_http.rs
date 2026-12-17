@@ -210,8 +210,16 @@ pub(crate) fn normalize_mcp_settings(settings: McpSettings) -> AppResult<McpSett
         port: settings.port.filter(|port| *port > 0),
         write_access,
         integration_access,
+        screenshot_access: normalize_mcp_screenshot_access(&settings.screenshot_access),
         bearer_token,
     })
+}
+
+fn normalize_mcp_screenshot_access(value: &str) -> String {
+    match value.trim() {
+        "ask" | "allow" | "off" => value.trim().to_string(),
+        _ => default_mcp_screenshot_access(),
+    }
 }
 
 fn normalize_mcp_write_access(value: &str) -> String {
@@ -223,6 +231,10 @@ fn normalize_mcp_write_access(value: &str) -> String {
 
 fn default_mcp_integration_access() -> String {
     "off".into()
+}
+
+fn default_mcp_screenshot_access() -> String {
+    "ask".into()
 }
 
 fn normalize_mcp_integration_access(value: &str) -> String {
@@ -404,7 +416,7 @@ fn handle_mcp_json_rpc(app: &AppHandle, request: serde_json::Value, integration_
         "tools/list" => json_rpc_result(id, serde_json::json!({ "tools": mcp_tool_list_with_integration_access(integration_access) })),
         "tools/call" => match webmcp_broker_connection_path(app)
             .ok()
-            .and_then(|path| webmcp_tool_call(&path, &params, integration_access))
+            .and_then(|path| webmcp_tool_call(&path, &params, integration_access, || known_workspaces(app)))
             .unwrap_or_else(|| handle_mcp_tool_call(app, params)) {
             Ok(result) => json_rpc_result(id, result),
             Err(error) => json_rpc_error(Some(id), -32000, &error.to_string()),
@@ -428,7 +440,7 @@ fn handle_mcp_json_rpc_for_workspaces_with_policy(
         "notifications/initialized" => serde_json::Value::Null,
         "tools/list" => json_rpc_result(id, serde_json::json!({ "tools": mcp_tool_list_with_integration_access(integration_access) })),
         "tools/call" => match broker_connection_path
-            .and_then(|path| webmcp_tool_call(path, &params, integration_access))
+            .and_then(|path| webmcp_tool_call(path, &params, integration_access, || Ok(workspaces.to_vec())))
             .unwrap_or_else(|| handle_mcp_tool_call_from_with_access(workspaces, params, write_access)) {
             Ok(result) => json_rpc_result(id, result),
             Err(error) => json_rpc_error(Some(id), -32000, &error.to_string()),

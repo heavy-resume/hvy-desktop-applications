@@ -161,9 +161,6 @@ pub(crate) fn stop_webmcp_broker(app: &AppHandle) {
 }
 
 pub(crate) fn call_webmcp_broker(connection_path: &Path, operation: &str, arguments: serde_json::Value, integration_access: &str) -> AppResult<serde_json::Value> {
-    if normalize_mcp_integration_access(integration_access) == "off" {
-        return Err(AppError::Message("Integration access is off.".into()));
-    }
     let connection: serde_json::Value = serde_json::from_slice(&fs::read(connection_path).map_err(|_| AppError::Message("Galaxy is not running or its WebMCP broker is unavailable.".into()))?)?;
     let url = connection.get("url").and_then(serde_json::Value::as_str).ok_or_else(|| AppError::Message("The WebMCP broker connection file is invalid.".into()))?;
     let token = connection.get("bearerToken").and_then(serde_json::Value::as_str).ok_or_else(|| AppError::Message("The WebMCP broker connection file is invalid.".into()))?;
@@ -188,9 +185,25 @@ pub(crate) fn call_webmcp_broker(connection_path: &Path, operation: &str, argume
     }
 }
 
-fn webmcp_tool_call(connection_path: &Path, params: &serde_json::Value, integration_access: &str) -> Option<AppResult<serde_json::Value>> {
+/// The tools the running app answers through its broker. `workspaces` is only loaded for a document screenshot, whose
+/// path must be a visible document in an added workspace, as for the other document tools.
+pub(crate) fn webmcp_tool_call(
+    connection_path: &Path,
+    params: &serde_json::Value,
+    integration_access: &str,
+    workspaces: impl FnOnce() -> AppResult<Vec<Workspace>>,
+) -> Option<AppResult<serde_json::Value>> {
     let name = params.get("name").and_then(serde_json::Value::as_str)?;
     let arguments = params.get("arguments").cloned().unwrap_or_else(|| serde_json::json!({}));
+    if name == "document_screenshot" {
+        return Some(document_screenshot_tool_call(connection_path, arguments, integration_access, workspaces));
+    }
+    if !matches!(name, "integration_list_records" | "integration_fetch_records" | "webmcp_list_tools" | "webmcp_call_tool") {
+        return None;
+    }
+    if normalize_mcp_integration_access(integration_access) == "off" {
+        return Some(Err(AppError::Message("Integration access is off.".into())));
+    }
     match name {
         "integration_list_records" => Some(call_webmcp_broker(connection_path, "list-records", serde_json::json!({}), integration_access).map(mcp_tool_result)),
         "integration_fetch_records" => Some(call_webmcp_broker(connection_path, "fetch-records", arguments, integration_access).map(mcp_tool_result)),
@@ -198,6 +211,38 @@ fn webmcp_tool_call(connection_path: &Path, params: &serde_json::Value, integrat
         "webmcp_call_tool" => Some(call_webmcp_broker(connection_path, "call", arguments, integration_access).map(webmcp_mcp_result)),
         _ => None,
     }
+}
+
+fn document_screenshot_tool_call(
+    connection_path: &Path,
+    arguments: serde_json::Value,
+    integration_access: &str,
+    workspaces: impl FnOnce() -> AppResult<Vec<Workspace>>,
+) -> AppResult<serde_json::Value> {
+    let path = arguments
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| AppError::Message("document_screenshot requires a document path.".into()))?;
+    let workspaces = workspaces()?;
+    mcp_visible_document_file(&workspaces, Path::new(path), "document_screenshot")?;
+    call_webmcp_broker(connection_path, "screenshot", arguments, integration_access).map(document_screenshot_mcp_result)
+}
+
+/// The app answers with the PNG as base64 beside where it sits in the document; MCP carries the image as its own block.
+pub(crate) fn document_screenshot_mcp_result(result: serde_json::Value) -> serde_json::Value {
+    let data = result.get("data").and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
+    let mut region = result.clone();
+    if let Some(object) = region.as_object_mut() {
+        object.remove("data");
+    }
+    serde_json::json!({
+        "content": [
+            { "type": "image", "data": data, "mimeType": "image/png" },
+            { "type": "text", "text": serde_json::to_string(&region).unwrap_or_else(|_| "{}".into()) }
+        ],
+        "structuredContent": region,
+        "isError": false
+    })
 }
 
 pub(crate) fn webmcp_mcp_result(result: serde_json::Value) -> serde_json::Value {
@@ -232,9 +277,9 @@ mod integration_record_tests {
                 "integrationId": "integration", "actionId": "records", "profileId": "profile"
             }});
             let path = Path::new("/path/that/does/not/exist/webmcp-broker.json");
-            let disabled = webmcp_tool_call(path, &params, "off").unwrap().unwrap_err().to_string();
+            let disabled = webmcp_tool_call(path, &params, "off", || Ok(Vec::new())).unwrap().unwrap_err().to_string();
             assert!(disabled.contains("Integration access is off"));
-            let unavailable = webmcp_tool_call(path, &params, "read").unwrap().unwrap_err().to_string();
+            let unavailable = webmcp_tool_call(path, &params, "read", || Ok(Vec::new())).unwrap().unwrap_err().to_string();
             assert!(unavailable.contains("Galaxy is not running"));
         }
     }

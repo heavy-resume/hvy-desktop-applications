@@ -22,6 +22,7 @@ import { pathForFileKey, runtimeDocumentForFile } from './runtimeDocuments';
 import { extractEncryptionKeyIds, tryEnsureDocumentKeysLoaded } from './documentKeys';
 import { loadWorkspaceExpansionState, loadWorkspaceFolderExpansionState } from './workspaceExpansionState';
 import { handleWebMcpBrokerRequest } from './webMcpBrokerClient';
+import { handleDocumentScreenshotRequest } from './documentScreenshot';
 import { isHomepageOpen } from './fileActions';
 import { installDevWebAutomationHost } from './webAutomation/devHost';
 import { addMatchingExample, installSiteSetup, itemPicked, wrongItemPage } from './siteSetupSession';
@@ -411,7 +412,7 @@ export async function boot(): Promise<void> {
       await controlIntegrationBrowser('focus-main', state.selectedIntegrationProfileId);
     });
     await onWebMcpBrokerRequest((request) => {
-      void handleWebMcpBrokerRequest(request)
+      void (request.operation === 'screenshot' ? handleDocumentScreenshotRequest(request) : handleWebMcpBrokerRequest(request))
         .then((value) => completeWebMcpBrokerRequest(request.requestId, value))
         .catch((error) => completeWebMcpBrokerRequest(request.requestId, undefined, error instanceof Error ? error.message : String(error)));
     });
@@ -466,6 +467,7 @@ export async function boot(): Promise<void> {
       if (event === 'encrypt-document') handlers.requestDocumentEncryption('encrypt');
       if (event === 'decrypt-document') handlers.requestDocumentEncryption('decrypt');
       if (event === 'export-pdf') handlers.exportPdf();
+      if (event === 'export-protected-pdf') handlers.exportProtectedPdf();
       if (event.startsWith('recent-workspace:')) handlers.openRecentWorkspace(event.slice('recent-workspace:'.length));
       if (event.startsWith('recent-file:')) handlers.openRecentFile(event.slice('recent-file:'.length));
     });

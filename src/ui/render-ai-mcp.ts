@@ -180,6 +180,14 @@ export function renderMcpSettingsDialog(state: AppState): string {
               <option value="actions" ${settings.integrationAccess === 'actions' ? 'selected' : ''}>Read configured records and run exposed actions</option>
             </select>
           </label>
+          <label>
+            <span>Screenshots</span>
+            <select class="hvy-galaxy-select" name="screenshotAccess">
+              <option value="ask" ${settings.screenshotAccess === 'ask' ? 'selected' : ''}>Ask</option>
+              <option value="allow" ${settings.screenshotAccess === 'allow' ? 'selected' : ''}>Allow</option>
+              <option value="off" ${settings.screenshotAccess === 'off' ? 'selected' : ''}>Off</option>
+            </select>
+          </label>
         </div>
         <div class="mcp-config-preview">
           <div class="mcp-config-header">
@@ -313,6 +321,7 @@ export function readMcpSettingsForm(data: FormData): McpSettings {
   const portValue = Number(data.get('port') ?? '');
   const writeAccess = data.get('writeAccess');
   const integrationAccess = data.get('integrationAccess');
+  const screenshotAccess = data.get('screenshotAccess');
   const bearerToken = String(data.get('bearerToken') ?? '').trim();
   return {
     ...(parsed ?? {
@@ -320,12 +329,14 @@ export function readMcpSettingsForm(data: FormData): McpSettings {
       port: 8794,
       writeAccess: 'hvyCliEdits',
       integrationAccess: 'off',
+      screenshotAccess: 'ask',
       bearerToken: generateMcpBearerToken(),
     }),
     startAutomatically: data.get('startAutomatically') === 'on',
     port: Number.isInteger(portValue) && portValue > 0 && portValue <= 65535 ? portValue : 8794,
     writeAccess: isMcpWriteAccess(writeAccess) ? writeAccess : 'hvyCliEdits',
     integrationAccess: isMcpIntegrationAccess(integrationAccess) ? integrationAccess : 'off',
+    screenshotAccess: isMcpScreenshotAccess(screenshotAccess) ? screenshotAccess : 'ask',
     bearerToken,
   };
 }
@@ -345,6 +356,10 @@ export function isMcpWriteAccess(value: FormDataEntryValue | null): value is Mcp
 
 export function isMcpIntegrationAccess(value: FormDataEntryValue | null): value is McpSettings['integrationAccess'] {
   return value === 'off' || value === 'read' || value === 'actions';
+}
+
+export function isMcpScreenshotAccess(value: FormDataEntryValue | null): value is McpSettings['screenshotAccess'] {
+  return value === 'ask' || value === 'allow' || value === 'off';
 }
 
 export function isMcpClientInstallTarget(value: string | undefined): value is McpClientInstallTarget {

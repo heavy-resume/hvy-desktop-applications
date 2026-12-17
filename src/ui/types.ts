@@ -368,9 +368,13 @@ export interface UiHandlers {
   saveAndCloseDocument(): void;
   openSaveTemplate(): void;
   exportPdf(): void;
+  exportProtectedPdf(): void;
+  submitPdfPassword(password: string): void;
+  cancelPdfPasswordDialog(): void;
   openExportedPdf(): void;
   revealExportedPdf(): void;
   closeExportedPdfDialog(): void;
+  answerScreenshotPermission(answer: 'once' | 'always' | 'deny'): void;
   saveBeforeExportPdf(): void;
   cancelExportPdfSavePrompt(): void;
   setSaveTemplateScope(scope: TemplateScope): void;

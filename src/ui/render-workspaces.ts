@@ -522,7 +522,7 @@ export function updateNewWorkspaceSubmit(form: HTMLFormElement): void {
     note.textContent = duplicate
       ? 'A workspace with that name is already open.'
       : 'Choose a unique name for a new app-managed workspace.';
-    note.dataset.state = duplicate ? 'error' : 'neutral';
+    note.dataset.state = duplicate ? 'warning' : 'neutral';
   }
 }
 

@@ -12,6 +12,7 @@ import { workspaceDropTargetFromElement } from '../workspaceDropTarget';
 import { hasDraggedFiles, hasDraggedWorkspaceFile, setDragOverTarget, workspaceDropTargetFromEvent } from './events-workspace';
 import { readAiSettingsForm, readAppSettingsForm, readDebugLogSettingsControls, syncAiActionModelForProvider, syncAiEmbeddingCustomModelInput, syncAiEmbeddingModelForProvider, syncAiMaxContextCharsOutput, updateMcpConnectionPreview, updateMcpUrlPreview } from './render-ai-mcp';
 import { updateImportSubmit } from './render-import';
+import { updatePdfPasswordSubmit } from './render-pdf-export';
 import { applyThemeFilter, syncThemeAlphaControl, syncThemeOverrideAction } from './render-theme';
 import { readWorkspaceTemplateVisibilityForm } from './render-workspace-dialogs';
 import { isSaveAsScope, updateNewWorkspaceSubmit, updateWorkspaceFilterSubmit } from './render-workspaces';
@@ -224,6 +225,8 @@ export function bindControlEvents(root: HTMLElement, handlers: UiHandlers, state
     if (newWorkspaceForm) updateNewWorkspaceSubmit(newWorkspaceForm);
     const importForm = target.closest<HTMLFormElement>('form[data-form="import-document"], form[data-form="import-current"]');
     if (importForm) updateImportSubmit(importForm);
+    const pdfPasswordForm = target.closest<HTMLFormElement>('form[data-form="pdf-password"]');
+    if (pdfPasswordForm) updatePdfPasswordSubmit(pdfPasswordForm);
     if (field === 'workspace-filter-query') {
       handlers.updateWorkspaceFilterQuery(target.value);
       const form = target.closest<HTMLFormElement>('form[data-form="workspace-filter"]');

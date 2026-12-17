@@ -11,7 +11,7 @@ import { readWebAutomationBlocks } from './documentBlocks';
 import { blockSettings, settingsText, storedSettings } from './blockSettings';
 import { loadPublishedService, PUBLISHED_SERVICES_OFF, publishedServices } from './serviceManifests';
 import { readWebApiBlockConfig, WEB_API_PLUGIN_ID, WEB_COLLECTION_PLUGIN_ID } from './configs';
-import { createMockFlow, DOCUMENT_PATH, EVALUATE_QUEUE, mockQueueBlocks, type MockFlow } from '../test/webAutomation/flow';
+import { createMockFlow, DOCUMENT_PATH, EVALUATE_QUEUE, mockQueueBlocks, STATUS_QUEUE, type MockFlow } from '../test/webAutomation/flow';
 import { ignoredProfileContexts } from './profileContexts';
 import { SESSION_CHECK_TIMEOUT_MS } from './session';
 import { readSiteSetupText, siteSetupText } from './siteSetups';
@@ -339,6 +339,26 @@ describe('mock integration: job search flow', () => {
     expect(changes).toEqual([true, false, true, false, true, false]);
   });
 
+  it('7d. why a background tab keeps its mount (main.ts): destroyed, its plugin approvals go with it, and a queue resumed later is refused', async () => {
+    const boards = listingCollection([ACME]);
+    await signedInFlow(boards);
+    await flow!.collect(boards);
+
+    // Out of credits: the queue pauses for the user, so the document has no background work. Its automation stays open
+    // (the tab's session holds the document) while the mount it answers to is destroyed.
+    flow!.service.outOfCredits = true;
+    await flow!.evaluate([acmeJob('pm-1')]);
+    expect(flow!.automation.isBusy()).toBe(false);
+    flow!.destroyMount();
+
+    // Resumed with no one switching to the tab (Background activity's Resume, signing in again): the file still allows
+    // Web API, but the destroyed mount's approvals are gone.
+    flow!.service.outOfCredits = false;
+    flow!.automation.resumeQueue(EVALUATE_QUEUE);
+    await flow!.settle();
+    expect(flow!.automation.getState().queues[EVALUATE_QUEUE]).toMatchObject({ paused: true, pauseReason: 'not_authorized' });
+  });
+
   it('8. sign-out mid-queue: the queue pauses, and signing in again resumes it', async () => {
     const boards = listingCollection([ACME]);
     await signedInFlow(boards);
@@ -378,6 +398,32 @@ describe('mock integration: job search flow', () => {
     flow!.approve();
     await flow!.settle();
     expect(flow!.automation.getState().queues[EVALUATE_QUEUE]).toMatchObject({ paused: true, pauseReason: 'paused' });
+  });
+
+  it('9a. why a background tab keeps its mount (main.ts): without it, switching back reads the file saved mid-run, and a paused queue waits for Resume', async () => {
+    const boards = listingCollection([ACME]);
+    await signedInFlow(boards);
+    await flow!.collect(boards);
+    const release = flow!.host.holdRequests('/api/analyses');
+    await flow!.evaluate([acmeJob('eng-1'), acmeJob('eng-2')], { settle: false });
+    await flow!.clock.runUntil(() => flow!.listQueue(EVALUATE_QUEUE)[0]?.status === 'running');
+    // A scheduled job's checkpoint: its tab saved while the work runs, entries and all.
+    flow!.save();
+    // The document's script pauses its queues (as FINRA's stop() does); paused, they're no background work, so the app
+    // lets the tab's mount go, and the call already sent finishes.
+    flow!.automation.pauseQueue(EVALUATE_QUEUE);
+    flow!.automation.pauseQueue(STATUS_QUEUE);
+    release();
+    await flow!.clock.runUntil(() => flow!.listQueue(EVALUATE_QUEUE)[0]?.status === 'done');
+    expect(flow!.automation.isBusy()).toBe(false);
+    const before = flow!.automation.getState().queues[EVALUATE_QUEUE];
+
+    // Its mount let go, switching to the tab (a due job, on wake) reads it again from its file; the app still holds its queue.
+    flow!.closeDocument();
+    flow!.openDocument();
+    // The pause is the file's (none, as saved mid-run), and the work it saved waits for Resume: "Needs you".
+    expect(before).toMatchObject({ paused: true, pauseReason: 'paused', awaitingResume: false });
+    expect(flow!.automation.getState().queues[EVALUATE_QUEUE]).toMatchObject({ paused: false, awaitingResume: true });
   });
 
   it('9. reload: queued work persists and nothing runs until Resume', async () => {

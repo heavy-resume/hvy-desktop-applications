@@ -21,6 +21,9 @@ pub(crate) struct McpSettings {
     pub(crate) write_access: String,
     #[serde(default = "default_mcp_integration_access")]
     pub(crate) integration_access: String,
+    /// Whether agents may screenshot documents: "ask" each time, "allow", or "off". The app reads it, not this server.
+    #[serde(default = "default_mcp_screenshot_access")]
+    pub(crate) screenshot_access: String,
     #[serde(default = "generate_mcp_bearer_token")]
     pub(crate) bearer_token: String,
 }
@@ -32,6 +35,7 @@ impl Default for McpSettings {
             port: Some(DEFAULT_MCP_PORT),
             write_access: default_mcp_write_access(),
             integration_access: default_mcp_integration_access(),
+            screenshot_access: default_mcp_screenshot_access(),
             bearer_token: generate_mcp_bearer_token(),
         }
     }

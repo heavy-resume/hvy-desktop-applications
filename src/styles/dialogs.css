@@ -234,6 +234,10 @@
   color: var(--hvy-danger, #8c291d);
 }
 
+.dialog-note[data-state="warning"] {
+  color: var(--hvy-warning-text, #6f4d00);
+}
+
 .wide-dialog {
   width: min(640px, 100%);
 }
@@ -1414,6 +1418,11 @@
   display: grid;
   gap: 16px;
   min-width: 0;
+}
+
+/* Protected PDF (render-pdf-export.ts): the form only groups its fields for submit; they lay out in the shell body. */
+.pdf-password-form {
+  display: contents;
 }
 
 /* Scheduled jobs (render-scheduled-jobs.ts): the jobs that are on, each its checkbox and name, its document (a link),

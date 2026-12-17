@@ -111,8 +111,11 @@ export interface AppState {
   saveAsSuggestedName: string;
   saveAsScope: 'workspace' | 'anywhere' | 'app';
   exportPdfSavePromptOpen: boolean;
-  exportPdfPlaintextConfirmed: boolean;
+  exportPdfPasswordDialogOpen: boolean;
   exportedPdfPath: string | null;
+  /** The document an agent asked to screenshot, while the user is asked to allow it. */
+  screenshotPermissionDocumentName: string | null;
+  exportPdfProtected: boolean;
   appSettingsDialogOpen: boolean;
   integrationsDialogOpen: boolean;
   integrationStorageProbeResult: IntegrationStorageProbeResult | null;
@@ -554,8 +557,10 @@ export const state: AppState = {
   saveAsSuggestedName: '',
   saveAsScope: 'workspace',
   exportPdfSavePromptOpen: false,
-  exportPdfPlaintextConfirmed: false,
+  exportPdfPasswordDialogOpen: false,
   exportedPdfPath: null,
+  screenshotPermissionDocumentName: null,
+  exportPdfProtected: false,
   appSettingsDialogOpen: false,
   integrationsDialogOpen: false,
   integrationStorageProbeResult: null,

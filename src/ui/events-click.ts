@@ -130,6 +130,10 @@ export function bindClickEvents(root: HTMLElement, handlers: UiHandlers, state: 
           handlers.cancelAppClose();
           return;
         }
+        if (backdrop.querySelector('.pdf-password-dialog')) {
+          handlers.cancelPdfPasswordDialog();
+          return;
+        }
         if (backdrop.querySelector('[aria-label="PDF exported"]')) {
           handlers.closeExportedPdfDialog();
           return;
@@ -683,9 +687,14 @@ export function bindClickEvents(root: HTMLElement, handlers: UiHandlers, state: 
     }
     if (action === 'cancel-import') handlers.cancelImport();
     if (action === 'export-pdf') handlers.exportPdf();
+    if (action === 'cancel-pdf-password') handlers.cancelPdfPasswordDialog();
     if (action === 'open-exported-pdf') handlers.openExportedPdf();
     if (action === 'reveal-exported-pdf') handlers.revealExportedPdf();
     if (action === 'close-exported-pdf-dialog') handlers.closeExportedPdfDialog();
+    if (action === 'answer-screenshot-permission') {
+      const answer = target.dataset.answer;
+      if (answer === 'once' || answer === 'always' || answer === 'deny') handlers.answerScreenshotPermission(answer);
+    }
     if (action === 'close-debug-log') handlers.closeDebugLog();
     if (action === 'refresh-debug-log') handlers.refreshDebugLog();
     if (action === 'clear-debug-log') handlers.clearDebugLog();

@@ -66,6 +66,11 @@ export function bindFormEvents(root: HTMLElement, handlers: UiHandlers, state: A
         data.get('encrypted') === 'true'
       );
     }
+    if (form.dataset.form === 'pdf-password') {
+      const data = new FormData(form);
+      const password = String(data.get('password') ?? '');
+      if (password && password === String(data.get('confirmPassword') ?? '')) handlers.submitPdfPassword(password);
+    }
     if (form.dataset.form === 'rename-folder') {
       const data = new FormData(form);
       handlers.submitRenameFolder(String(data.get('folderName') ?? ''));

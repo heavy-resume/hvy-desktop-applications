@@ -1205,6 +1205,7 @@
             port: Some(0),
             write_access: "all".into(),
             integration_access: "unexpected".into(),
+            screenshot_access: "unexpected".into(),
             bearer_token: "".into(),
         })
         .unwrap();
@@ -1213,6 +1214,7 @@
         assert_eq!(settings.port, None);
         assert_eq!(settings.write_access, "hvyCliEdits");
         assert_eq!(settings.integration_access, "off");
+        assert_eq!(settings.screenshot_access, "ask");
         assert_eq!(settings.bearer_token, "");
 
         assert_eq!(McpSettings::default().port, Some(DEFAULT_MCP_PORT));
@@ -1222,6 +1224,7 @@
             port: Some(8794),
             write_access: "createImportSave".into(),
             integration_access: "actions".into(),
+            screenshot_access: "allow".into(),
             bearer_token: "secret-token".into(),
         })
         .unwrap();
@@ -1229,6 +1232,7 @@
         assert_eq!(explicit.port, Some(8794));
         assert_eq!(explicit.write_access, "createImportSave");
         assert_eq!(explicit.integration_access, "actions");
+        assert_eq!(explicit.screenshot_access, "allow");
         assert_eq!(explicit.bearer_token, "secret-token");
     }
 
@@ -1530,6 +1534,34 @@ model = "gpt-5.4"
         assert_eq!(result["structuredContent"]["answer"], 42);
         assert_eq!(result["_meta"]["webmcp"]["origin"], "https://example.com");
         assert_eq!(result["_meta"]["webmcp"]["annotations"]["untrustedContentHint"], true);
+    }
+
+    #[test]
+    fn document_screenshot_is_listed_without_integration_access_and_returns_an_image_block() {
+        let names = mcp_tool_list_with_integration_access("off")
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|tool| tool["name"].as_str().map(str::to_string))
+            .collect::<Vec<_>>();
+        assert!(names.contains(&"document_screenshot".to_string()));
+
+        let dir = tempdir().unwrap();
+        let params = serde_json::json!({ "name": "document_screenshot", "arguments": { "path": dir.path().join("outside.hvy") } });
+        let outside = webmcp_tool_call(Path::new("/path/that/does/not/exist/webmcp-broker.json"), &params, "off", || Ok(Vec::new()))
+            .unwrap()
+            .unwrap_err()
+            .to_string();
+        assert!(outside.contains("document_screenshot path must be an HVY document in an added workspace"));
+
+        let result = document_screenshot_mcp_result(serde_json::json!({
+            "data": "iVBORw0KGgo=", "y": 0, "regionHeight": 900, "height": 1800, "width": 1600, "documentHeight": 2400
+        }));
+        assert_eq!(result["content"][0]["type"], "image");
+        assert_eq!(result["content"][0]["mimeType"], "image/png");
+        assert_eq!(result["content"][0]["data"], "iVBORw0KGgo=");
+        assert_eq!(result["structuredContent"]["documentHeight"], 2400);
+        assert!(result["structuredContent"].get("data").is_none());
     }
 
     #[test]

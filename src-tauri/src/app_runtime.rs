@@ -297,6 +297,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
         .item(&save_to_workspace)
         .separator()
         .item(&MenuItemBuilder::new("Export PDF...").id("export-pdf").enabled(false).build(app)?)
+        .item(&MenuItemBuilder::new("Export Protected PDF...").id("export-protected-pdf").enabled(false).build(app)?)
         .item(&MenuItemBuilder::new("Import Into Current...").id("import-current").enabled(false).build(app)?)
         .separator()
         .item(&MenuItemBuilder::new("Encrypt Document...").id("encrypt-document").enabled(false).build(app)?)

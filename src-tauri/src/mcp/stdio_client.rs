@@ -73,12 +73,12 @@ fn handle_mcp_stdio_message<W: Write>(
         .get("params")
         .and_then(|params| params.get("name"))
         .and_then(serde_json::Value::as_str)
-        .is_some_and(|name| matches!(name, "webmcp_list_tools" | "webmcp_call_tool" | "integration_list_records" | "integration_fetch_records"));
+        .is_some_and(|name| matches!(name, "webmcp_list_tools" | "webmcp_call_tool" | "integration_list_records" | "integration_fetch_records" | "document_screenshot"));
     let response = if is_webmcp_call {
         let id = request.get("id").cloned().unwrap_or(serde_json::Value::Null);
         let params = request.get("params").cloned().unwrap_or(serde_json::Value::Null);
         let broker_path = workspace_config_path.with_file_name(WEBMCP_BROKER_CONNECTION);
-        match webmcp_tool_call(&broker_path, &params, &workspace_config.integration_access) {
+        match webmcp_tool_call(&broker_path, &params, &workspace_config.integration_access, || load_mcp_stdio_workspaces(workspace_paths)) {
             Some(Ok(result)) => json_rpc_result(id, result),
             Some(Err(error)) => json_rpc_error(Some(id), -32000, &error.to_string()),
             None => json_rpc_error(Some(id), -32602, "Unknown WebMCP tool."),

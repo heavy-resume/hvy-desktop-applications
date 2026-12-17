@@ -1001,10 +1001,10 @@ async function mountRawHvyDocument(
     async serializeDocumentBytesAsync() {
       return mount.serializeDocumentBytes();
     },
-    async getPdfBlob() {
+    async getPdfBlob(pdfOptions) {
       const { getHvyPdfBlob } = await import('../../heavy-file-format/src/pdf-export/export');
       parseRawDraft();
-      return getHvyPdfBlob(currentDocument);
+      return getHvyPdfBlob(currentDocument, pdfOptions);
     },
     markSaved() {
       parseRawDraft();

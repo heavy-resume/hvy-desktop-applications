@@ -11,7 +11,6 @@ import type { VisualDocument } from '../hvy';
 import { type AppState } from '../state';
 import { isBlankBundledTemplate, mergeSavedTemplates, templatesForDocumentType, workspaceTemplateVisibility } from '../templates';
 import { MIN_PASTED_IMPORT_CHARS } from './core';
-import { revealMenuLabel } from './events-workspace';
 import { renderWorkspaceFolderSelect } from './render-workspace-dialogs';
 import { displayDocumentName } from './render-workspaces';
 import { escapeAttr, escapeHtml } from './shared';
@@ -335,44 +334,8 @@ export function updateImportSubmit(form: HTMLFormElement): void {
       : pastedLength > 0
         ? `${Math.min(pastedLength, MIN_PASTED_IMPORT_CHARS)}/${MIN_PASTED_IMPORT_CHARS} characters.`
         : `Choose a file or paste at least ${MIN_PASTED_IMPORT_CHARS} characters.`;
-    note.dataset.state = !hasValidSource && pastedLength > 0 ? 'error' : 'neutral';
+    note.dataset.state = !hasValidSource && pastedLength > 0 ? 'warning' : 'neutral';
   }
-}
-
-export function renderExportPdfSavePrompt(state: AppState): string {
-  if (!state.exportPdfSavePromptOpen || !state.document) return '';
-  const needsSave = state.document.isNew || state.document.dirty;
-  const saveLabel = needsSave ? (state.document.isNew ? 'Save As' : 'Save') : 'Continue';
-  return `
-    <div class="modal-backdrop" role="presentation">
-      <section class="dialog" role="dialog" aria-modal="true" aria-label="Save before PDF export">
-        <h2>Export PDF</h2>
-        ${needsSave ? `<p class="dialog-note">Save ${escapeHtml(state.document.source.name)} before exporting it to PDF.</p>` : ''}
-        <p class="dialog-note" data-state="${state.document.mounted?.document.encryption?.encrypted === true ? 'error' : 'neutral'}">The exported PDF is plaintext and is not protected by HVY document encryption.</p>
-        <div class="dialog-actions">
-          <button class="hvy-galaxy-button" type="button" data-action="cancel-export-pdf-save-prompt">Cancel</button>
-          <button class="hvy-galaxy-button" type="button" data-action="save-before-export-pdf" ${state.busy ? 'disabled' : ''}>${saveLabel}</button>
-        </div>
-      </section>
-    </div>`;
-}
-
-export function renderExportedPdfDialog(state: AppState): string {
-  if (!state.exportedPdfPath) return '';
-  const name = state.exportedPdfPath.split(/[\\/]/).filter(Boolean).pop() ?? 'PDF';
-  return `
-    <div class="modal-backdrop" role="presentation">
-      <section class="dialog" role="dialog" aria-modal="true" aria-label="PDF exported">
-        <h2>PDF Exported</h2>
-        <p class="dialog-note">${escapeHtml(name)}</p>
-        <p class="dialog-note">PDF exports are plaintext and are not protected by HVY document encryption.</p>
-        <div class="dialog-actions">
-          <button class="hvy-galaxy-button" type="button" data-action="open-exported-pdf">Open</button>
-          <button class="hvy-galaxy-button" type="button" data-action="reveal-exported-pdf">${escapeHtml(revealMenuLabel())}</button>
-          <button class="hvy-galaxy-button" type="button" data-action="close-exported-pdf-dialog">Done</button>
-        </div>
-      </section>
-    </div>`;
 }
 
 export function renderTemplateOption(template: ReturnType<typeof mergeSavedTemplates>[number]): string {

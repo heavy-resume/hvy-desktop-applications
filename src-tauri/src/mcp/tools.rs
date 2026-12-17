@@ -272,6 +272,28 @@ pub(crate) fn mcp_tool_list() -> serde_json::Value {
 
 pub(crate) fn mcp_tool_list_with_integration_access(integration_access: &str) -> serde_json::Value {
     let mut tools = mcp_tool_list().as_array().cloned().unwrap_or_default();
+    tools.push(serde_json::json!({
+        "name": "document_screenshot",
+        "description": "Take a PNG screenshot of the HVY document the user has open in Galaxy, from the user's window as they see it. Only that document can be captured; the user is asked to allow screenshots unless MCP Settings already allow them. A target scrolls the user's view there, and the view stays. Captures are at most the visible height of the document view; the result gives y, regionHeight and documentHeight in window pixels so later calls can page with target.y.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": { "type": "string", "description": "Absolute path of the document the user has open." },
+                "target": {
+                    "type": "object",
+                    "description": "Optional region. Give id to capture one section or component, or y (and optionally height) in window pixels from the document top. Defaults to what is on screen now.",
+                    "properties": {
+                        "id": { "type": "string", "description": "Section or component id." },
+                        "y": { "type": "integer", "minimum": 0 },
+                        "height": { "type": "integer", "minimum": 1 }
+                    },
+                    "additionalProperties": false
+                }
+            },
+            "required": ["path"],
+            "additionalProperties": false
+        }
+    }));
     if normalize_mcp_integration_access(integration_access) != "off" {
         tools.push(serde_json::json!({
             "name": "integration_list_records",

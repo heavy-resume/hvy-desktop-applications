@@ -44,3 +44,19 @@ export class DocumentFileChanges {
 }
 
 export const documentFileChanges = new DocumentFileChanges();
+
+/**
+ * The bytes a document was parsed from, by fingerprint, for a parse kept to open later (the workspace filter's): opening
+ * uses it only when the file still holds those bytes, since nothing tells the app a closed file changed on disk.
+ */
+const parsedFrom = new WeakMap<object, string>();
+
+export async function rememberParsedBytes(document: object, bytes: Uint8Array | number[]): Promise<void> {
+  parsedFrom.set(document, await fingerprint(bytes));
+}
+
+/** Whether `document` was parsed from these bytes; false for a document not parsed from a file (a live copy). */
+export async function parsedFromBytes(document: object, bytes: Uint8Array | number[]): Promise<boolean> {
+  const hash = parsedFrom.get(document);
+  return hash !== undefined && hash === await fingerprint(bytes);
+}

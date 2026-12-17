@@ -258,9 +258,12 @@ export function watchBackgroundWork(document: object, listener: (busy: boolean) 
   };
 }
 
-/** Whether a document has background work now (see watchBackgroundWork); false when its automation isn't open. */
-export function hasBackgroundWork(document: object): boolean {
-  return openedByDocument.get(document)?.automation.isBusy() ?? false;
+/**
+ * Whether a document's web automation is open: its queues (paused ones and their entries too), runs, and sign-in watchers
+ * are the app's, and answer to its mount's scripts and plugin approvals. Its mount stays while the app holds the document.
+ */
+export function hasWebAutomation(document: object): boolean {
+  return openedByDocument.has(document);
 }
 
 /** Document save: each queue block takes its queue's state, just before the document is serialized. */
